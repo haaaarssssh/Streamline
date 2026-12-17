@@ -1,4 +1,4 @@
-"""Thin HTTP client for the CodeJudge sandbox service (same contract as in the other projects)."""
+"""CodeJudge sandbox service ka chhota HTTP client (wahi API jo codejudge project mein hai)."""
 import os
 
 import httpx
@@ -13,23 +13,27 @@ class JudgeError(RuntimeError):
 class CodeJudgeClient:
     def __init__(self, base_url=DEFAULT_URL):
         self.base_url = base_url
-        self._http = httpx.Client(timeout=60)
+        self.http = httpx.Client(timeout=60)
 
     def health(self):
         try:
-            return self._http.get(f"{self.base_url}/health").json().get("docker") == "ok"
+            response = self.http.get(self.base_url + "/health")
+            return response.json().get("docker") == "ok"
         except httpx.HTTPError:
             return False
 
     def run(self, code, function_name, tests, timeout_seconds=5):
+        body = {"language": "python", "code": code, "function_name": function_name,
+                "test_cases": tests, "timeout_seconds": timeout_seconds}
         try:
-            r = self._http.post(f"{self.base_url}/run", json={
-                "language": "python", "code": code, "function_name": function_name,
-                "test_cases": tests, "timeout_seconds": timeout_seconds})
-        except httpx.HTTPError as e:
-            raise JudgeError(f"CodeJudge unreachable at {self.base_url}: {e}") from e
-        if r.status_code == 422:  # input rejected (e.g. oversized code): this record fails, the run goes on
-            return {"status": "rejected", "reward": 0.0, "error": r.text[:200], "tests_passed": 0, "tests_failed": len(tests), "results": []}
-        if r.status_code != 200:
-            raise JudgeError(f"CodeJudge returned {r.status_code}: {r.text[:200]}")
-        return r.json()
+            response = self.http.post(self.base_url + "/run", json=body)
+        except httpx.HTTPError as error:
+            raise JudgeError("CodeJudge unreachable at " + self.base_url + ": " + str(error)) from error
+
+        if response.status_code == 422:
+            # Input reject hua (jaise bahut bada code): sirf yeh record fail hoga, poora run nahi rukega
+            return {"status": "rejected", "reward": 0.0, "error": response.text[:200],
+                    "tests_passed": 0, "tests_failed": len(tests), "results": []}
+        if response.status_code != 200:
+            raise JudgeError("CodeJudge returned " + str(response.status_code) + ": " + response.text[:200])
+        return response.json()

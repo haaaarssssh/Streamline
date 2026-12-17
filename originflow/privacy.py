@@ -1,12 +1,12 @@
 """Regex detection + redaction of emails, phone numbers and API keys/tokens in instruction and solution.
-Regexes are heuristics: they miss exotic formats and can false-positive on long digit strings.
+Regex sirf andaaza lagate hain: ajeeb formats miss ho sakte hain aur lambe digit strings galat pakde ja sakte hain.
 """
 import re
 from collections import Counter
 
 from .provenance import transform
 
-# Order matters: key=value assignments first, so one secret is counted once, not by two patterns.
+# Order important hai: pehle key=value wale secrets, taaki ek secret do patterns se do baar na ginaa jaaye.
 PATTERNS = [
     ("secret_assignment", re.compile(r"""(?i)\b(api[_-]?key|secret|token|password|passwd)\b(\s*[:=]\s*)(["'])[^"']{8,}\3"""), r"\1\2\3[REDACTED_SECRET]\3"),
     ("api_key", re.compile(r"\bsk-[A-Za-z0-9]{20,}\b"), "[REDACTED_API_KEY]"),
@@ -20,21 +20,29 @@ PATTERNS = [
 
 def redact(text):
     found = Counter()
-    for name, pattern, repl in PATTERNS:
-        text, n = pattern.subn(repl, text)
-        found[name] += n
-    return text, {k: v for k, v in found.items() if v}
+    for name, pattern, replacement in PATTERNS:
+        text, count = pattern.subn(replacement, text)
+        found[name] += count
+
+    # Sirf wahi patterns rakho jinka count 0 se zyada hai
+    found_nonzero = {}
+    for name in found:
+        if found[name] > 0:
+            found_nonzero[name] = found[name]
+    return text, found_nonzero
 
 
 def process(rec):
-    """Redact in place, record lineage, return the number of findings."""
-    new = {}
+    """Record mein redaction karta hai, lineage likhta hai, aur kitni cheezein mili woh return karta hai."""
+    new_text = {}
     total = Counter()
-    for field in ("instruction", "solution"):
-        new[field], found = redact(rec[field])
+    for field in ["instruction", "solution"]:
+        new_text[field], found = redact(rec[field])
         total.update(found)
-    n = sum(total.values())
-    rec["quality_metrics"]["pii_findings"] = n
-    if n:
-        transform(rec, "redact_pii", **new, findings=dict(total))
-    return n
+
+    count = sum(total.values())
+    rec["quality_metrics"]["pii_findings"] = count
+    if count > 0:
+        transform(rec, "redact_pii", instruction=new_text["instruction"], solution=new_text["solution"],
+                  findings=dict(total))
+    return count

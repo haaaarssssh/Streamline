@@ -8,5 +8,6 @@
  "exact_duplicates": 8,
  "near_duplicates": 10,
  "contaminated": 15,
- "total_raw_rows": 288
+ "total_raw_rows": 288,
+ "eval_tasks": 40
 }

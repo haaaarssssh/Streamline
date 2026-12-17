@@ -1,49 +1,64 @@
-"""Validation: schema check, exact-duplicate removal (content hash), near-duplicate removal (Jaccard)."""
+"""Validation: schema check, exact duplicate hatana (content hash), near duplicate hatana (Jaccard)."""
 from pydantic import ValidationError
 
 from .models import RawRecord
 from .textsim import jaccard, tokens
 
-FIELDS = ("instruction", "solution", "function_name", "tests", "source", "owner", "license_id", "permitted_usage")
+FIELDS = ["instruction", "solution", "function_name", "tests", "source", "owner", "license_id", "permitted_usage"]
 
 
 def schema_error(rec):
+    # Sirf schema ke fields nikaalo (baaki provenance fields schema ka hissa nahi hain).
+    data = {}
+    for field in FIELDS:
+        data[field] = rec.get(field)
     try:
-        RawRecord.model_validate({k: rec.get(k) for k in FIELDS})
-    except ValidationError as e:
-        err = e.errors()[0]
-        return f"{'.'.join(map(str, err['loc']))}: {err['msg']}"
+        RawRecord.model_validate(data)
+    except ValidationError as error:
+        first = error.errors()[0]
+        location = ".".join(str(part) for part in first["loc"])
+        return location + ": " + first["msg"]
     return None
 
 
 def exact_duplicates(records):
-    """First occurrence wins. Returns [(duplicate, kept_record_id)]."""
-    seen, dropped = {}, []
-    for r in records:
-        if r["content_hash"] in seen:
-            dropped.append((r, seen[r["content_hash"]]))
+    """Pehla record rakhte hain, baaki same hash wale duplicate. Return: [(duplicate, kept_record_id)]."""
+    seen = {}      # content_hash -> pehle record ki id
+    dropped = []
+    for record in records:
+        hash_value = record["content_hash"]
+        if hash_value in seen:
+            dropped.append((record, seen[hash_value]))
         else:
-            seen[r["content_hash"]] = r["record_id"]
+            seen[hash_value] = record["record_id"]
     return dropped
 
 
 def near_duplicates(records, threshold=0.9):
-    """O(n^2) pairwise Jaccard on instruction+solution tokens; fine for hundreds of records.
-    Siblings that differ in a parameter (add_3 vs add_4) stay well below the threshold.
-    Returns [(duplicate, kept_record_id, similarity)] and stores each kept record's nearest similarity.
+    """Har record ko ab tak rakhe hue records se compare karta hai (Jaccard similarity).
+    Hundreds of records ke liye O(n^2) theek hai. add_3 aur add_4 jaise bhai-behen records
+    threshold se kaafi neeche rehte hain, isliye galat se nahi hatte.
+    Return: [(duplicate, kept_record_id, similarity)]. Rakhe gaye record mein nearest_similarity save hoti hai.
     """
-    kept, kept_tokens, dropped = [], [], []
-    for r in records:
-        t = tokens(f"{r['instruction']} {r['solution']}")
-        best, best_id = 0.0, None
-        for k, kt in zip(kept, kept_tokens):
-            s = jaccard(t, kt)
-            if s > best:
-                best, best_id = s, k["record_id"]
-        if best >= threshold:
-            dropped.append((r, best_id, best))
+    kept = []
+    kept_tokens = []
+    dropped = []
+
+    for record in records:
+        my_tokens = tokens(record["instruction"] + " " + record["solution"])
+
+        best_similarity = 0.0
+        best_id = None
+        for i in range(len(kept)):
+            similarity = jaccard(my_tokens, kept_tokens[i])
+            if similarity > best_similarity:
+                best_similarity = similarity
+                best_id = kept[i]["record_id"]
+
+        if best_similarity >= threshold:
+            dropped.append((record, best_id, best_similarity))
         else:
-            r["quality_metrics"]["nearest_similarity"] = round(best, 3)
-            kept.append(r)
-            kept_tokens.append(t)
+            record["quality_metrics"]["nearest_similarity"] = round(best_similarity, 3)
+            kept.append(record)
+            kept_tokens.append(my_tokens)
     return dropped

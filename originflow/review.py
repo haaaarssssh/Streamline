@@ -1,5 +1,5 @@
-"""Human review loop: export flagged records to CSV; read back approve/reject/correct decisions with reviewer_id.
-A correction is re-run through the sandbox before it can be approved.
+"""Human review loop: flagged records CSV mein export hote hain; reviewer ke approve/reject/correct
+decisions reviewer_id ke saath wapas padhe jaate hain. Correction pehle sandbox mein dobara chalti hai, tabhi approve hoti hai.
 """
 import csv
 from collections import Counter
@@ -8,59 +8,80 @@ from . import privacy
 from .provenance import set_status, transform
 
 COLUMNS = ["record_id", "instruction", "solution", "flag_reason", "decision", "corrected_solution", "reviewer_id"]
+VALID_DECISIONS = ["approve", "reject", "correct"]
 
 
 def export_queue(records, path):
-    flagged = [r for r in records if r["approval_status"] == "flagged"]
-    with open(path, "w", newline="") as f:
-        w = csv.DictWriter(f, COLUMNS)
-        w.writeheader()
-        for r in flagged:
-            w.writerow({"record_id": r["record_id"], "instruction": r["instruction"], "solution": r["solution"],
-                        "flag_reason": r["rejection"]["reason"]})
+    flagged = []
+    for record in records:
+        if record["approval_status"] == "flagged":
+            flagged.append(record)
+
+    with open(path, "w", newline="") as file:
+        writer = csv.DictWriter(file, COLUMNS)
+        writer.writeheader()
+        for record in flagged:
+            writer.writerow({"record_id": record["record_id"], "instruction": record["instruction"],
+                             "solution": record["solution"], "flag_reason": record["rejection"]["reason"]})
     return len(flagged)
 
 
+def note_review(record, decision, reviewer_id):
+    # Lineage mein likho kisne kya decision liya
+    record["reviewer_id"] = reviewer_id
+    record["transformation_history"].append({"step": "human_review", "decision": decision, "reviewer_id": reviewer_id})
+
+
+def apply_correction(record, row, reviewer_id, judge):
+    """Correction lagao aur sandbox mein dobara chalao. Return: outcome ka naam."""
+    fixed_code = (row.get("corrected_solution") or "").strip("\n")
+    if not fixed_code:
+        return "skipped_no_correction"
+
+    transform(record, "human_correction", solution=fixed_code + "\n", reviewer_id=reviewer_id)
+    privacy.process(record)  # correction mein dobara secret na aa jaaye
+    result = judge.run(record["solution"], record["function_name"], record["tests"])
+    note_review(record, "correct", reviewer_id)
+
+    if result["reward"] == 1.0:
+        set_status(record, "approved")
+        total = result["tests_passed"] + result["tests_failed"]
+        record["quality_metrics"]["code_reward"] = 1.0
+        record["quality_metrics"]["tests_passed"] = str(result["tests_passed"]) + "/" + str(total)
+        return "corrected_and_approved"
+
+    set_status(record, "flagged", "code_failed", "correction_still_failing")
+    return "correction_failed"
+
+
 def import_decisions(records, path, judge):
-    """Apply decisions in place. Returns a Counter of outcomes (including malformed rows)."""
-    by_id = {r["record_id"]: r for r in records}
+    """Decisions in place lagata hai. Return: outcomes ka Counter (galat rows bhi gine jaate hain)."""
+    by_id = {}
+    for record in records:
+        by_id[record["record_id"]] = record
+
     outcome = Counter()
-    with open(path, newline="") as f:
-        for row in csv.DictReader(f):
-            rec, decision, reviewer = by_id.get(row["record_id"]), (row.get("decision") or "").strip().lower(), (row.get("reviewer_id") or "").strip()
-            if rec is None or rec["approval_status"] != "flagged":
+    with open(path, newline="") as file:
+        for row in csv.DictReader(file):
+            record = by_id.get(row["record_id"])
+            decision = (row.get("decision") or "").strip().lower()
+            reviewer_id = (row.get("reviewer_id") or "").strip()
+
+            if record is None or record["approval_status"] != "flagged":
                 outcome["skipped_not_flagged"] += 1
-            elif decision not in {"approve", "reject", "correct"}:
+            elif decision not in VALID_DECISIONS:
                 outcome["skipped_no_decision"] += 1
-            elif not reviewer:
-                outcome["skipped_missing_reviewer"] += 1  # accountability: no reviewer_id, no decision
+            elif reviewer_id == "":
+                # Accountability: reviewer_id nahi to decision nahi
+                outcome["skipped_missing_reviewer"] += 1
             elif decision == "reject":
-                set_status(rec, "rejected", "human_review", "reviewer_rejected")
-                _record(rec, decision, reviewer)
+                set_status(record, "rejected", "human_review", "reviewer_rejected")
+                note_review(record, decision, reviewer_id)
                 outcome["rejected"] += 1
             elif decision == "approve":
-                set_status(rec, "approved")
-                _record(rec, decision, reviewer)
+                set_status(record, "approved")
+                note_review(record, decision, reviewer_id)
                 outcome["approved"] += 1
-            else:  # correct
-                fixed = (row.get("corrected_solution") or "").strip("\n")
-                if not fixed:
-                    outcome["skipped_no_correction"] += 1
-                    continue
-                transform(rec, "human_correction", solution=fixed + "\n", reviewer_id=reviewer)
-                privacy.process(rec)  # a correction must not reintroduce secrets
-                r = judge.run(rec["solution"], rec["function_name"], rec["tests"])
-                _record(rec, decision, reviewer)
-                if r["reward"] == 1.0:
-                    set_status(rec, "approved")
-                    rec["quality_metrics"].update(code_reward=1.0, tests_passed=f"{r['tests_passed']}/{r['tests_passed'] + r['tests_failed']}")
-                    outcome["corrected_and_approved"] += 1
-                else:
-                    set_status(rec, "flagged", "code_failed", "correction_still_failing")
-                    outcome["correction_failed"] += 1
+            else:
+                outcome[apply_correction(record, row, reviewer_id, judge)] += 1
     return outcome
-
-
-def _record(rec, decision, reviewer):
-    rec["reviewer_id"] = reviewer
-    rec["transformation_history"].append({"step": "human_review", "decision": decision, "reviewer_id": reviewer})

@@ -1,21 +1,35 @@
-"""Contamination check: does a training record overlap a held-out eval set? Exact (normalised hash) or
-similar (Jaccard on instruction+solution tokens). Training on eval data would inflate benchmark scores.
+"""Contamination check: kya training record held-out eval set se milta-julta hai? Exact (normalised hash)
+ya similar (Jaccard). Eval data par train kar diya to benchmark score jhootha ho jaata hai.
 """
 from .textsim import jaccard, normalized_hash, tokens
 
 
 def find(records, eval_rows, threshold=0.85):
-    """Return {record_id: description of the matching eval row}."""
-    eval_hashes = {normalized_hash(e["instruction"]): i for i, e in enumerate(eval_rows)}
-    eval_tokens = [tokens(f"{e['instruction']} {e['solution']}") for e in eval_rows]
+    """Return {record_id: kis eval row se match hua uska description}."""
+    # Eval rows ka instruction-hash -> row number, aur har eval row ke tokens pehle se bana lo
+    eval_hashes = {}
+    eval_tokens = []
+    for number, eval_row in enumerate(eval_rows):
+        eval_hashes[normalized_hash(eval_row["instruction"])] = number
+        eval_tokens.append(tokens(eval_row["instruction"] + " " + eval_row["solution"]))
+
     hits = {}
-    for r in records:
-        h = normalized_hash(r["instruction"])
-        if h in eval_hashes:
-            hits[r["record_id"]] = f"exact instruction match with eval row {eval_hashes[h]}"
+    for record in records:
+        # Pehle exact check: instruction ka normalised hash eval mein hai?
+        hash_value = normalized_hash(record["instruction"])
+        if hash_value in eval_hashes:
+            hits[record["record_id"]] = "exact instruction match with eval row " + str(eval_hashes[hash_value])
             continue
-        t = tokens(f"{r['instruction']} {r['solution']}")
-        scores = [jaccard(t, et) for et in eval_tokens]
-        if scores and max(scores) >= threshold:
-            hits[r["record_id"]] = f"similarity {max(scores):.2f} with eval row {scores.index(max(scores))}"
+
+        # Phir similarity check: sabse zyada milta-julta eval row dhundo
+        my_tokens = tokens(record["instruction"] + " " + record["solution"])
+        best_score = 0.0
+        best_row = None
+        for number in range(len(eval_tokens)):
+            score = jaccard(my_tokens, eval_tokens[number])
+            if score > best_score:
+                best_score = score
+                best_row = number
+        if best_row is not None and best_score >= threshold:
+            hits[record["record_id"]] = "similarity %.2f with eval row %d" % (best_score, best_row)
     return hits
