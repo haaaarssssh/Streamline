@@ -1,58 +1,112 @@
 # OriginFlow-lite
 
-A provenance and data-quality pipeline for an instruction + Python-solution dataset. Every record carries
-lineage metadata, passes licence, validation, privacy, sandboxed-code and contamination checks, and the approved
-set is written as a **versioned, reproducible dataset** with a manifest. Failing records go to a human review
-loop whose decisions (with `reviewer_id`) produce v2. A benchmark step then measures models (Pass@1 / Pass@k) on a held-out task set with the same sandbox.
-The code is deliberately plain (simple loops and functions, Hinglish comments) so it is easy to read and explain.
+A **provenance and data-quality pipeline** for a code dataset (instruction + Python solution), plus a small **model benchmark** on a held-out task set.
+Every record carries lineage metadata and passes license, validation, privacy, sandboxed-code and contamination checks. The approved records are written as
+a **versioned, reproducible dataset** with a manifest. Failing records go through a human review loop whose decisions (with a `reviewer_id`) produce v2.
+A benchmark step then measures models (Pass@1 / Pass@k) with the same sandbox.
+
+It depends on the companion repo **CodeJudge** (a sandboxed code-execution API) to run code safely.
+
+> **Status:** a learning / portfolio project run on **synthetic data**. The detectors were written by the same person who planted the problems, so matching
+> counts show the stages are consistent, not that they generalise to messy real data (see [Limitations](#limitations-honest)).
+
+## Contents
+[Pipeline](#pipeline) · [Quick start](#quick-start) · [CLI](#cli) · [Input format](#input-format) · [Outputs](#outputs) · [Demo output](#demo-output-real-run) ·
+[Benchmark](#benchmark-real-run) · [Tests](#tests) · [Design choices](#design-choices) · [Limitations](#limitations-honest) · [Project layout](#project-layout)
 
 ## Pipeline
 
 ```
-raw.jsonl -> ingest + provenance -> licence gate -> schema -> exact dedupe -> near dedupe -> PII redaction
+raw.jsonl -> ingest + provenance -> license gate -> schema -> exact dedupe -> near dedupe -> PII redaction
           -> code validation (CodeJudge sandbox) -> contamination vs eval set -> approve
           -> datasets/v1/{data.jsonl, manifest.json} + review/review_queue.csv + report.md
 review_queue.csv --(human fills decision, reviewer_id)--> review-import --> datasets/v2/ (+ updated report.md)
 eval.jsonl (40 tasks) --> benchmark: model -> code -> CodeJudge -> label -> Pass@k table (CSV + report.md)
 ```
 
-| File | Role |
+| Stage | What it does |
 |---|---|
-| `originflow/provenance.py` | attaches provenance fields; hash recomputed + lineage logged on every transformation |
-| `originflow/license_gate.py` | allow-list of licences + requires `training` in `permitted_usage` |
-| `originflow/validate.py` | Pydantic schema check, exact dedupe (sha256), near dedupe (Jaccard >= 0.9) |
-| `originflow/privacy.py` | regex detect + redact emails, phones, API keys/tokens |
-| `originflow/code_check.py` | runs each solution's tests through CodeJudge, flags failures |
-| `originflow/review.py` | CSV export of flagged records; decision importer (approve/reject/correct) |
-| `originflow/contamination.py` | overlap with the held-out eval set (normalised hash + similarity) |
-| `originflow/versioning.py` | deterministic `datasets/<v>/` writer + manifest |
-| `originflow/benchmark.py` | prompt, code extraction, mock + LiteLLM models (with 429 retry), grading labels, Pass@k, summary table |
-| `originflow/pipeline.py`, `report.py` | orchestration, CLI (`run`, `review-import`, `benchmark`), report.md |
-| `originflow/textsim.py`, `models.py`, `judge.py` | token/Jaccard helpers, Pydantic schema, CodeJudge HTTP client |
-| `originflow/make_dataset.py` | synthetic dataset with a KNOWN number of planted problems |
-| `originflow/simulate_reviewer.py` | demo-only stand-in for a human reviewer |
+| Provenance | every record gets `record_id`, `source`, `owner`, `license_id`, `permitted_usage`, `content_hash` (sha256), `transformation_history`, `reviewer_id`, `approval_status`, `dataset_version`, `quality_metrics` |
+| License gate | blocks records with a missing or unknown license, or without `training` in `permitted_usage` |
+| Schema validation | Pydantic check of required fields and types |
+| Exact dedupe | equal `content_hash`; first occurrence wins |
+| Near dedupe | lowercase alphanumeric token sets, Jaccard similarity >= 0.9 |
+| PII / secrets | regex detect + redact emails, phone numbers, API keys and tokens |
+| Code validation | each solution runs against its own tests in CodeJudge; failures are **flagged for review, not dropped** |
+| Contamination | overlap with the held-out eval set: normalised-instruction hash or Jaccard >= 0.85 |
+| Human review | CSV export; importer applies approve / reject / correct, requires a `reviewer_id`, re-checks corrections in the sandbox |
+| Versioning | deterministic `datasets/<version>/` folder with a manifest |
+| Benchmark | models solve held-out tasks, graded in CodeJudge; Pass@1, Pass@k, error breakdown, tokens, latency |
 
-## Run it
+## Quick start
 
-Needs the sibling `codejudge` project (Docker + image built).
+Requirements: Python 3.11+, Docker, and the **CodeJudge** repo running (OriginFlow calls it over HTTP at `http://localhost:8000`).
 
 ```bash
+# 1. CodeJudge (separate repo), in one terminal
+git clone <codejudge-repo-url> codejudge && cd codejudge
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-export DOCKER_CONTEXT=default            # if your Docker needs it; see codejudge README
-(cd ../codejudge && .venv/bin/uvicorn app.main:app --port 8000) &
-./demo.sh                                 # ~5 min: generate, run v1, simulated review, v2, benchmark (mock models)
-.venv/bin/python -m pytest -q tests       # 47 tests, ~26 s (starts its own CodeJudge for one integration test)
+docker build -f sandbox/Dockerfile -t codejudge-sandbox .
+.venv/bin/uvicorn app.main:app --port 8000
+
+# 2. OriginFlow-lite, in another terminal
+git clone <this-repo-url> originflow-lite && cd originflow-lite
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+./demo.sh        # about 5 minutes: generate data, run v1, simulated review, v2, benchmark with mock models
 ```
 
-The code check runs records one at a time (simple, not fast): about 0.65 s per record, so ~2.5 minutes for the pipeline.
+If your Docker needs it: `export DOCKER_CONTEXT=default`. To use a CodeJudge on another address, set `CODEJUDGE_URL` or pass `--judge-url`.
+The pipeline exits with an error if CodeJudge's `/health` is not OK.
 
-Real models in the benchmark (LiteLLM names):
+Record grading is sequential (about 0.65 s per record), so the pipeline stage takes roughly 2.5 minutes.
+
+## CLI
+
 ```bash
-LLM_MODEL=ollama_chat/qwen2.5-coder:7b ./demo.sh        # local, no key (needs `ollama serve`)
-cp .env.example .env  # put GROQ_API_KEY in .env (git-ignored), then:
+python -m originflow.make_dataset                       # data/raw.jsonl, eval.jsonl, ground_truth.json, planted.json
+
+python -m originflow.pipeline run --raw data/raw.jsonl --eval data/eval.jsonl --out out --version v1
+
+python -m originflow.simulate_reviewer out/review/review_queue.csv data/ground_truth.json out/review/reviewed.csv   # demo only
+python -m originflow.pipeline review-import --out out --csv out/review/reviewed.csv --version v2
+
+python -m originflow.pipeline benchmark --eval data/eval.jsonl --out out \
+    --models mock:strong,mock:weak --tasks 30,31,32,33,34,35,36,37,38,39 --attempts 3 --k 3
+```
+
+Benchmark options: `--models` is a comma-separated list of `mock:strong`, `mock:weak` or any [LiteLLM](https://docs.litellm.ai) model name;
+`--tasks` selects eval task numbers (default: all 40); `--attempts` is samples per task; `--k` is the k in Pass@k (must be <= attempts).
+
+**Real models** (optional):
+```bash
+LLM_MODEL=ollama_chat/qwen2.5-coder:7b ./demo.sh          # local, no key (needs `ollama serve`)
+cp .env.example .env                                       # put GROQ_API_KEY in .env (git-ignored)
 LLM_MODEL=groq/openai/gpt-oss-120b ./demo.sh
 ```
-Only the 10 hard tasks are used by the demo; run `python -m originflow.pipeline benchmark --help` for all options.
+`.env` is git-ignored; never commit a real key. On a low provider rate limit the client waits 10 s and retries up to 8 times.
+
+## Input format
+
+One JSON object per line in `raw.jsonl`:
+
+| Field | Meaning |
+|---|---|
+| `instruction`, `solution` | the task text and the Python solution |
+| `function_name`, `tests` | function to call and `[{"input": [...], "expected": ...}]` |
+| `source`, `owner` | where it came from and who owns it |
+| `license_id`, `permitted_usage` | e.g. `"MIT"`, `["training", "evaluation"]` (may be missing: the license gate decides) |
+
+Eval tasks (`eval.jsonl`) additionally carry the reference `solution` (used only for the contamination similarity check; the benchmark never shows it to a model).
+
+## Outputs
+
+| Path | Content |
+|---|---|
+| `out/report.md` | counts at every stage, summary, and the benchmark table |
+| `out/datasets/v1/`, `v2/` | `data.jsonl` + `manifest.json` (hashes, counts, filters applied, input hashes) |
+| `out/review/review_queue.csv` | records flagged for a human |
+| `out/benchmark/results.csv`, `summary.csv` | every attempt (label, reward, the model's code, tokens, latency) and the per-model table |
+| `out/work/` | full records with `transformation_history`, used by `review-import` |
 
 ## Demo output (real run)
 
@@ -60,7 +114,7 @@ The generator planted these problems: `{"missing_license":12,"invalid_license":1
 
 Final `report.md` (after review import):
 
-# OriginFlow-lite report
+**OriginFlow-lite report**
 
 | Stage | In | Out | Change | Note |
 |---|---:|---:|---:|---|
@@ -74,7 +128,7 @@ Final `report.md` (after review import):
 | contamination check | 221 | 206 | -15 | 15 records overlap the eval set (approvable and flagged both checked) |
 | human review | 206 | 216 | +10 | approved=2, corrected_and_approved=8, rejected=2 |
 
-## Summary
+**Summary**
 
 - **ingested rows**: 288
 - **blocked by license**: 32
@@ -98,10 +152,9 @@ rec_00019_c633d400 approved reviewer: reviewer_01
    {'decision': 'correct', 'reviewer_id': 'reviewer_01', 'step': 'human_review'}
 ```
 
-Every count above equals the planted number (license: 12+10+10=32, schema 5, exact dups 8, near dups 10,
-PII 15, failing code 12, contaminated 15), and `test_report_counts_match_planted_problems` asserts that.
-v1 has 206 approved records; v2 adds 10 reviewed ones (8 corrected and re-verified in the sandbox, 2 approved
-as-is; 2 rejected).
+Every count above equals the planted number (license: 12+10+10=32, schema 5, exact duplicates 8, near duplicates 10, PII 15, failing code 12,
+contaminated 15), and `test_report_counts_match_planted_problems` asserts that. v1 has 206 approved records; v2 adds 10 reviewed ones
+(8 corrected and re-verified in the sandbox, 2 approved as-is; 2 rejected).
 
 ## Benchmark (real run)
 
@@ -122,16 +175,23 @@ labelled `pass` / `syntax` / `runtime` / `wrong_answer`. Run on the 10 hard task
 - The Groq latency column (about 7 s) includes time spent waiting on rate-limit retries (the account allowed 10 requests/minute), so it is **not** model speed.
 - Classification was checked against the real sandbox: for 400 mock attempts, the outcome each mock intended matched the label from real CodeJudge responses (0 mismatches).
 
+## Tests
+
+```bash
+.venv/bin/python -m pytest -q tests      # 47 tests, about 26 s
+```
+Most tests use an in-process fake judge for speed; one integration test starts a real CodeJudge (set `CODEJUDGE_DIR` to the CodeJudge checkout if it is not at `../codejudge`)
+and checks it agrees with the fake on a 30-row slice. Covered: license block, dedupe, PII redaction, contamination, manifest reproducibility, review loop,
+Pass@k values, code extraction, error classification, rate-limit retry.
+
 ## Design choices
-- **Records keep their row all the way through.** Each has `approval_status` (pending/approved/flagged/rejected/blocked) and a `rejection` stage+reason, so every report number comes from the data itself.
+- **Records keep their row all the way through.** Each has `approval_status` (pending / approved / flagged / rejected / blocked) and a `rejection` stage + reason, so every report number comes from the data itself.
 - **Lineage:** `content_hash` is recomputed after redaction or human correction, and `transformation_history` stores before/after hashes.
 - **Failing code is flagged, not dropped,** so a human can fix it; **corrections are re-run in the sandbox** before approval and re-scanned for secrets.
-- **Contamination runs before the dataset is written** (the spec lists it after versioning): otherwise v1 would ship contaminated records.
+- **Contamination runs before the dataset is written:** otherwise v1 would ship contaminated records.
 - **Reproducibility:** output is sorted, hashed and has no timestamps, so the same inputs give byte-identical `data.jsonl` and `manifest.json` (tested).
 - **Similarity without ML:** lowercase alphanumeric token sets + Jaccard. Parameter siblings (`add_3` vs `add_4`) score well below the 0.9 threshold.
-
-## What went wrong while building
-- A contamination test failed because my "similar" example scored Jaccard 0.67 against the 0.85 threshold. The code was right; the test data was wrong. I fixed the example and added a check that a moderately similar record is *not* flagged.
+- **Plain code on purpose:** simple loops and functions and comments that explain *why*, so the whole pipeline can be read and explained.
 
 ## Limitations (honest)
 - `data/raw.jsonl` deliberately contains **fake** secrets (AWS's documented example key, a made-up `sk-` string, an example email/phone) so redaction can be tested; secret scanners may flag them. They are not real credentials.
@@ -150,3 +210,24 @@ labelled `pass` / `syntax` / `runtime` / `wrong_answer`. Run on the 10 hard task
 - Stage order affects counts (a duplicate of a licence-blocked record is counted under licence, not dedupe).
 - Records are graded sequentially (a thread pool was removed for readability), so the pipeline is slower than it could be.
 - Most tests use an in-process FakeJudge for speed; one integration test checks it agrees with the real sandbox on a 30-row slice. Code runs in Docker, which is for demos, not hostile code.
+
+## Project layout
+
+```
+originflow/provenance.py     attach provenance; recompute hash + log lineage on every transformation
+originflow/license_gate.py   license allow-list + training permission
+originflow/validate.py       schema check, exact dedupe, near dedupe
+originflow/privacy.py        regex PII / secrets detection and redaction
+originflow/code_check.py     run each solution's tests through CodeJudge
+originflow/review.py         CSV export of flagged records; decision importer
+originflow/contamination.py  overlap with the held-out eval set
+originflow/versioning.py     deterministic datasets/<version>/ writer + manifest
+originflow/benchmark.py      prompt, code extraction, mock + LiteLLM models, grading labels, Pass@k, summary
+originflow/pipeline.py       orchestration and CLI (run, review-import, benchmark)
+originflow/report.py         report.md rendering
+originflow/textsim.py, models.py, judge.py   Jaccard helpers, Pydantic schema, CodeJudge HTTP client
+originflow/make_dataset.py   synthetic dataset with a KNOWN number of planted problems
+originflow/simulate_reviewer.py  demo-only stand-in for a human reviewer
+data/                        generated sample data;  out/  sample output of a real run
+tests/                       47 tests;  EXPLAIN.md  interview questions and answers
+```
