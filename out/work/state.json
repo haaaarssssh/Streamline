@@ -37,7 +37,7 @@
    "note": "15 records redacted, 15 findings"
   },
   {
-   "stage": "code validation (CodeJudge)",
+   "stage": "code validation (Scorethecode)",
    "in": 233,
    "out": 221,
    "note": "12 flagged for human review"

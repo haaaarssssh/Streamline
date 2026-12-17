@@ -1,4 +1,4 @@
-"""Benchmark: held-out Python tasks par models ko N baar chalao, CodeJudge se grade karo, aur Pass@1 / Pass@k,
+"""Benchmark: held-out Python tasks par models ko N baar chalao, Scorethecode se grade karo, aur Pass@1 / Pass@k,
 error breakdown, tokens aur latency ki table banao. Yeh single-shot code generation hai (agent loop nahi).
 """
 import hashlib
@@ -113,7 +113,7 @@ def make_model(spec):
 # ---------- Grading ----------
 
 def classify(result):
-    """CodeJudge ke result ko 4 mein se ek label do: pass, syntax, runtime, wrong_answer."""
+    """Scorethecode ke result ko 4 mein se ek label do: pass, syntax, runtime, wrong_answer."""
     status = result["status"]
     if status == "syntax_error":
         return "syntax"

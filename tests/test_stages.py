@@ -1,7 +1,7 @@
 """Unit tests per stage: license gate, dedupe, PII redaction, contamination, provenance lineage."""
 import pytest
 
-from originflow import contamination, license_gate, privacy, provenance, validate
+from streamline import contamination, license_gate, privacy, provenance, validate
 
 
 def rec(i, instruction, solution, **kw):

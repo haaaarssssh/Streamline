@@ -36,7 +36,7 @@
     {
       "note": "12 flagged for human review",
       "removed_or_flagged": 12,
-      "stage": "code validation (CodeJudge)"
+      "stage": "code validation (Scorethecode)"
     },
     {
       "note": "15 records overlap the eval set (approvable and flagged both checked)",

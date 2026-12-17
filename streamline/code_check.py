@@ -1,4 +1,4 @@
-"""Code validation: har record ka solution uske apne tests ke saath CodeJudge sandbox mein chalate hain.
+"""Code validation: har record ka solution uske apne tests ke saath Scorethecode sandbox mein chalate hain.
 Fail hone wale records chupchaap hataye nahi jaate, human review ke liye flag hote hain.
 """
 

@@ -1,11 +1,11 @@
-# OriginFlow-lite
+# Streamline
 
 A **provenance and data-quality pipeline** for a code dataset (instruction + Python solution), plus a small **model benchmark** on a held-out task set.
 Every record carries lineage metadata and passes license, validation, privacy, sandboxed-code and contamination checks. The approved records are written as
 a **versioned, reproducible dataset** with a manifest. Failing records go through a human review loop whose decisions (with a `reviewer_id`) produce v2.
 A benchmark step then measures models (Pass@1 / Pass@k) with the same sandbox.
 
-It depends on the companion repo **CodeJudge** (a sandboxed code-execution API) to run code safely.
+It depends on the companion repo **Scorethecode** (a sandboxed code-execution API) to run code safely.
 
 > **Status:** a learning / portfolio project run on **synthetic data**. The detectors were written by the same person who planted the problems, so matching
 > counts show the stages are consistent, not that they generalise to messy real data (see [Limitations](#limitations-honest)).
@@ -18,10 +18,10 @@ It depends on the companion repo **CodeJudge** (a sandboxed code-execution API) 
 
 ```
 raw.jsonl -> ingest + provenance -> license gate -> schema -> exact dedupe -> near dedupe -> PII redaction
-          -> code validation (CodeJudge sandbox) -> contamination vs eval set -> approve
+          -> code validation (Scorethecode sandbox) -> contamination vs eval set -> approve
           -> datasets/v1/{data.jsonl, manifest.json} + review/review_queue.csv + report.md
 review_queue.csv --(human fills decision, reviewer_id)--> review-import --> datasets/v2/ (+ updated report.md)
-eval.jsonl (40 tasks) --> benchmark: model -> code -> CodeJudge -> label -> Pass@k table (CSV + report.md)
+eval.jsonl (40 tasks) --> benchmark: model -> code -> Scorethecode -> label -> Pass@k table (CSV + report.md)
 ```
 
 | Stage | What it does |
@@ -32,45 +32,45 @@ eval.jsonl (40 tasks) --> benchmark: model -> code -> CodeJudge -> label -> Pass
 | Exact dedupe | equal `content_hash`; first occurrence wins |
 | Near dedupe | lowercase alphanumeric token sets, Jaccard similarity >= 0.9 |
 | PII / secrets | regex detect + redact emails, phone numbers, API keys and tokens |
-| Code validation | each solution runs against its own tests in CodeJudge; failures are **flagged for review, not dropped** |
+| Code validation | each solution runs against its own tests in Scorethecode; failures are **flagged for review, not dropped** |
 | Contamination | overlap with the held-out eval set: normalised-instruction hash or Jaccard >= 0.85 |
 | Human review | CSV export; importer applies approve / reject / correct, requires a `reviewer_id`, re-checks corrections in the sandbox |
 | Versioning | deterministic `datasets/<version>/` folder with a manifest |
-| Benchmark | models solve held-out tasks, graded in CodeJudge; Pass@1, Pass@k, error breakdown, tokens, latency |
+| Benchmark | models solve held-out tasks, graded in Scorethecode; Pass@1, Pass@k, error breakdown, tokens, latency |
 
 ## Quick start
 
-Requirements: Python 3.11+, Docker, and the **CodeJudge** repo running (OriginFlow calls it over HTTP at `http://localhost:8000`).
+Requirements: Python 3.11+, Docker, and the **Scorethecode** repo running (Streamline calls it over HTTP at `http://localhost:8000`).
 
 ```bash
-# 1. CodeJudge (separate repo), in one terminal
-git clone <codejudge-repo-url> codejudge && cd codejudge
+# 1. Scorethecode (separate repo), in one terminal
+git clone <scorethecode-repo-url> scorethecode && cd scorethecode
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-docker build -f sandbox/Dockerfile -t codejudge-sandbox .
+docker build -f sandbox/Dockerfile -t scorethecode-sandbox .
 .venv/bin/uvicorn app.main:app --port 8000
 
-# 2. OriginFlow-lite, in another terminal
-git clone <this-repo-url> originflow-lite && cd originflow-lite
+# 2. Streamline, in another terminal
+git clone <this-repo-url> streamline && cd streamline
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ./demo.sh        # about 5 minutes: generate data, run v1, simulated review, v2, benchmark with mock models
 ```
 
-If your Docker needs it: `export DOCKER_CONTEXT=default`. To use a CodeJudge on another address, set `CODEJUDGE_URL` or pass `--judge-url`.
-The pipeline exits with an error if CodeJudge's `/health` is not OK.
+If your Docker needs it: `export DOCKER_CONTEXT=default`. To use a Scorethecode on another address, set `SCORETHECODE_URL` or pass `--judge-url`.
+The pipeline exits with an error if Scorethecode's `/health` is not OK.
 
 Record grading is sequential (about 0.65 s per record), so the pipeline stage takes roughly 2.5 minutes.
 
 ## CLI
 
 ```bash
-python -m originflow.make_dataset                       # data/raw.jsonl, eval.jsonl, ground_truth.json, planted.json
+python -m streamline.make_dataset                       # data/raw.jsonl, eval.jsonl, ground_truth.json, planted.json
 
-python -m originflow.pipeline run --raw data/raw.jsonl --eval data/eval.jsonl --out out --version v1
+python -m streamline.pipeline run --raw data/raw.jsonl --eval data/eval.jsonl --out out --version v1
 
-python -m originflow.simulate_reviewer out/review/review_queue.csv data/ground_truth.json out/review/reviewed.csv   # demo only
-python -m originflow.pipeline review-import --out out --csv out/review/reviewed.csv --version v2
+python -m streamline.simulate_reviewer out/review/review_queue.csv data/ground_truth.json out/review/reviewed.csv   # demo only
+python -m streamline.pipeline review-import --out out --csv out/review/reviewed.csv --version v2
 
-python -m originflow.pipeline benchmark --eval data/eval.jsonl --out out \
+python -m streamline.pipeline benchmark --eval data/eval.jsonl --out out \
     --models mock:strong,mock:weak --tasks 30,31,32,33,34,35,36,37,38,39 --attempts 3 --k 3
 ```
 
@@ -114,7 +114,7 @@ The generator planted these problems: `{"missing_license":12,"invalid_license":1
 
 Final `report.md` (after review import):
 
-**OriginFlow-lite report**
+**Streamline report**
 
 | Stage | In | Out | Change | Note |
 |---|---:|---:|---:|---|
@@ -124,7 +124,7 @@ Final `report.md` (after review import):
 | exact dedupe | 251 | 243 | -8 | sha256 of instruction+solution |
 | near dedupe | 243 | 233 | -10 | Jaccard >= 0.9 on normalised tokens |
 | PII / secrets redaction | 233 | 233 | +0 | 15 records redacted, 15 findings |
-| code validation (CodeJudge) | 233 | 221 | -12 | 12 flagged for human review |
+| code validation (Scorethecode) | 233 | 221 | -12 | 12 flagged for human review |
 | contamination check | 221 | 206 | -15 | 15 records overlap the eval set (approvable and flagged both checked) |
 | human review | 206 | 216 | +10 | approved=2, corrected_and_approved=8, rejected=2 |
 
@@ -159,7 +159,7 @@ contaminated 15), and `test_report_counts_match_planted_problems` asserts that. 
 ## Benchmark (real run)
 
 The 40 held-out tasks in `data/eval.jsonl` (each with `function_name` and tests) do two jobs: the contamination check
-protects them, and the benchmark runs models on them. Single-shot generation: one prompt, one answer, graded in CodeJudge,
+protects them, and the benchmark runs models on them. Single-shot generation: one prompt, one answer, graded in Scorethecode,
 labelled `pass` / `syntax` / `runtime` / `wrong_answer`. Run on the 10 hard tasks (30-39), 3 attempts each:
 
 | Model | Pass@1 | Pass@3 | Syntax | Runtime | Wrong answer | Avg tokens |
@@ -173,14 +173,14 @@ labelled `pass` / `syntax` / `runtime` / `wrong_answer`. Run on the 10 hard task
 - **The two real rows are 30 attempts each**, so this is a smoke test, not an evaluation. qwen scored 0.967 on an earlier identical run and 0.833 on this one (sampling at temperature 0.7), which shows how noisy 30 attempts are.
 - qwen's failures were real mistakes visible in `results.csv` (it stores each attempt's code): `s[-1]` crashing on an empty string, `itertools` used without an import, and a `word_count` that did not lowercase before counting.
 - The Groq latency column (about 7 s) includes time spent waiting on rate-limit retries (the account allowed 10 requests/minute), so it is **not** model speed.
-- Classification was checked against the real sandbox: for 400 mock attempts, the outcome each mock intended matched the label from real CodeJudge responses (0 mismatches).
+- Classification was checked against the real sandbox: for 400 mock attempts, the outcome each mock intended matched the label from real Scorethecode responses (0 mismatches).
 
 ## Tests
 
 ```bash
 .venv/bin/python -m pytest -q tests      # 47 tests, about 26 s
 ```
-Most tests use an in-process fake judge for speed; one integration test starts a real CodeJudge (set `CODEJUDGE_DIR` to the CodeJudge checkout if it is not at `../codejudge`)
+Most tests use an in-process fake judge for speed; one integration test starts a real Scorethecode (set `SCORETHECODE_DIR` to the Scorethecode checkout if it is not at `../scorethecode`)
 and checks it agrees with the fake on a 30-row slice. Covered: license block, dedupe, PII redaction, contamination, manifest reproducibility, review loop,
 Pass@k values, code extraction, error classification, rate-limit retry.
 
@@ -214,20 +214,20 @@ Pass@k values, code extraction, error classification, rate-limit retry.
 ## Project layout
 
 ```
-originflow/provenance.py     attach provenance; recompute hash + log lineage on every transformation
-originflow/license_gate.py   license allow-list + training permission
-originflow/validate.py       schema check, exact dedupe, near dedupe
-originflow/privacy.py        regex PII / secrets detection and redaction
-originflow/code_check.py     run each solution's tests through CodeJudge
-originflow/review.py         CSV export of flagged records; decision importer
-originflow/contamination.py  overlap with the held-out eval set
-originflow/versioning.py     deterministic datasets/<version>/ writer + manifest
-originflow/benchmark.py      prompt, code extraction, mock + LiteLLM models, grading labels, Pass@k, summary
-originflow/pipeline.py       orchestration and CLI (run, review-import, benchmark)
-originflow/report.py         report.md rendering
-originflow/textsim.py, models.py, judge.py   Jaccard helpers, Pydantic schema, CodeJudge HTTP client
-originflow/make_dataset.py   synthetic dataset with a KNOWN number of planted problems
-originflow/simulate_reviewer.py  demo-only stand-in for a human reviewer
+streamline/provenance.py     attach provenance; recompute hash + log lineage on every transformation
+streamline/license_gate.py   license allow-list + training permission
+streamline/validate.py       schema check, exact dedupe, near dedupe
+streamline/privacy.py        regex PII / secrets detection and redaction
+streamline/code_check.py     run each solution's tests through Scorethecode
+streamline/review.py         CSV export of flagged records; decision importer
+streamline/contamination.py  overlap with the held-out eval set
+streamline/versioning.py     deterministic datasets/<version>/ writer + manifest
+streamline/benchmark.py      prompt, code extraction, mock + LiteLLM models, grading labels, Pass@k, summary
+streamline/pipeline.py       orchestration and CLI (run, review-import, benchmark)
+streamline/report.py         report.md rendering
+streamline/textsim.py, models.py, judge.py   Jaccard helpers, Pydantic schema, Scorethecode HTTP client
+streamline/make_dataset.py   synthetic dataset with a KNOWN number of planted problems
+streamline/simulate_reviewer.py  demo-only stand-in for a human reviewer
 data/                        generated sample data;  out/  sample output of a real run
 tests/                       47 tests;  EXPLAIN.md  interview questions and answers
 ```

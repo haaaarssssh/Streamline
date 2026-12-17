@@ -1,4 +1,4 @@
-# OriginFlow-lite report
+# Streamline report
 
 | Stage | In | Out | Change | Note |
 |---|---:|---:|---:|---|
@@ -8,7 +8,7 @@
 | exact dedupe | 251 | 243 | -8 | sha256 of instruction+solution |
 | near dedupe | 243 | 233 | -10 | Jaccard >= 0.9 on normalised tokens |
 | PII / secrets redaction | 233 | 233 | +0 | 15 records redacted, 15 findings |
-| code validation (CodeJudge) | 233 | 221 | -12 | 12 flagged for human review |
+| code validation (Scorethecode) | 233 | 221 | -12 | 12 flagged for human review |
 | contamination check | 221 | 206 | -15 | 15 records overlap the eval set (approvable and flagged both checked) |
 | human review | 206 | 216 | +10 | approved=2, corrected_and_approved=8, rejected=2 |
 

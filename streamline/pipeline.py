@@ -1,6 +1,6 @@
 """Pipeline orchestrator + CLI. `run` saare stages chalakar v1 likhta hai; `review-import` CSV ke human
 decisions lagakar v2 likhta hai. Dono commands ke beech ka state <out>/work/ mein rehta hai.
-Usage: python -m originflow.pipeline run --raw data/raw.jsonl --eval data/eval.jsonl --out out --version v1
+Usage: python -m streamline.pipeline run --raw data/raw.jsonl --eval data/eval.jsonl --out out --version v1
 """
 import argparse
 import json
@@ -10,7 +10,7 @@ from pathlib import Path
 import pandas as pd
 
 from . import benchmark, code_check, contamination, license_gate, privacy, provenance, report, review, validate, versioning
-from .judge import CodeJudgeClient
+from .judge import ScorethecodeClient
 from .provenance import set_status
 
 
@@ -115,7 +115,7 @@ def run(raw_path, eval_path, out_dir, version, judge):
     failed = code_check.run(pending_records(records), judge)
     for record, reason in failed:
         set_status(record, "flagged", "code_failed", reason)
-    add_stage(rows, "code validation (CodeJudge)", before, records, str(len(failed)) + " flagged for human review")
+    add_stage(rows, "code validation (Scorethecode)", before, records, str(len(failed)) + " flagged for human review")
     summary["failed code (flagged)"] = len(failed)
 
     # Stage 9: contamination, dataset likhne se PEHLE. Warna v1 mein contaminated records chale jaate.
@@ -282,11 +282,11 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     if args.judge_url:
-        judge = CodeJudgeClient(args.judge_url)
+        judge = ScorethecodeClient(args.judge_url)
     else:
-        judge = CodeJudgeClient()
+        judge = ScorethecodeClient()
     if not judge.health():
-        sys.exit("CodeJudge not healthy at " + judge.base_url + ". Start it first (see README).")
+        sys.exit("Scorethecode not healthy at " + judge.base_url + ". Start it first (see README).")
 
     if args.cmd == "run":
         run(args.raw, args.eval, args.out, args.version, judge)

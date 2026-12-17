@@ -1,13 +1,13 @@
 """Benchmark ke offline tests: Pass@k formula, code extraction, error classification, mock model, runner.
-CodeJudge ki jagah FakeJudge use hota hai, isliye yeh tests tez hain aur Docker nahi maangte.
+Scorethecode ki jagah FakeJudge use hota hai, isliye yeh tests tez hain aur Docker nahi maangte.
 """
 import json
 from pathlib import Path
 
 import pytest
 
-from originflow import benchmark
-from originflow.benchmark import MockModel, classify, extract_code, pass_at_k
+from streamline import benchmark
+from streamline.benchmark import MockModel, classify, extract_code, pass_at_k
 
 
 def load_tasks():
@@ -66,7 +66,7 @@ def test_mock_model_is_deterministic_and_has_all_outcomes():
 
 # --- runner + summary (FakeJudge compile/run ko in-process karta hai, to hum yahan status ko khud set karte hain) ---
 class StatusJudge:
-    """FakeJudge jaisa, par syntax/runtime errors ka status bhi sahi se deta hai (CodeJudge ke format mein)."""
+    """FakeJudge jaisa, par syntax/runtime errors ka status bhi sahi se deta hai (Scorethecode ke format mein)."""
 
     def run(self, code, function_name, tests, timeout_seconds=5):
         try:
@@ -111,7 +111,7 @@ def test_eval_tasks_are_valid():
 
 
 def test_benchmark_command_writes_csvs_and_report_section(tmp_path):
-    from originflow import pipeline
+    from streamline import pipeline
     eval_path = Path(__file__).resolve().parents[1] / "data" / "eval.jsonl"
     (tmp_path / "report.md").write_text("# existing report\n")
 

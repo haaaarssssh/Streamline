@@ -3,7 +3,7 @@ import csv
 import json
 import shutil
 
-from originflow import pipeline, review, simulate_reviewer, versioning
+from streamline import pipeline, review, simulate_reviewer, versioning
 
 
 def run_pipeline(dataset, out, judge, version="v1"):
@@ -105,7 +105,7 @@ def test_review_import_rejects_malformed_rows(dataset, fake_judge, tmp_path):
     assert all(r["approval_status"] == "flagged" for r in flagged[:4])  # nothing slipped through
 
 
-def test_real_codejudge_integration(dataset, real_judge, tmp_path):
+def test_real_scorethecode_integration(dataset, real_judge, tmp_path):
     """Same stages, but code validation runs in the real Docker sandbox, on a small slice."""
     d, _ = dataset
     lines = (d / "raw.jsonl").read_text().splitlines()[:30]

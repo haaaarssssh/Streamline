@@ -1,4 +1,4 @@
-"""Shared fixtures: a FakeJudge (fast, offline) for pipeline logic, and a real CodeJudge for one integration test."""
+"""Shared fixtures: a FakeJudge (fast, offline) for pipeline logic, and a real Scorethecode for one integration test."""
 import os
 import subprocess
 import time
@@ -6,13 +6,13 @@ from pathlib import Path
 
 import pytest
 
-from originflow.judge import CodeJudgeClient
+from streamline.judge import ScorethecodeClient
 
-CJ_DIR = Path(os.environ.get("CODEJUDGE_DIR", Path(__file__).resolve().parents[2] / "codejudge"))
+CJ_DIR = Path(os.environ.get("SCORETHECODE_DIR", Path(__file__).resolve().parents[2] / "scorethecode"))
 
 
 class FakeJudge:
-    """Runs trusted generated code in-process. Mirrors the CodeJudge response shape. Test double only."""
+    """Runs trusted generated code in-process. Mirrors the Scorethecode response shape. Test double only."""
 
     def run(self, code, function_name, tests, timeout_seconds=5):
         ns, passed = {}, 0
@@ -36,17 +36,17 @@ def fake_judge():
 
 @pytest.fixture(scope="session")
 def real_judge(tmp_path_factory):
-    env = {**os.environ, "CODEJUDGE_DB": str(tmp_path_factory.mktemp("cj") / "cj.db")}
+    env = {**os.environ, "SCORETHECODE_DB": str(tmp_path_factory.mktemp("cj") / "cj.db")}
     proc = subprocess.Popen([str(CJ_DIR / ".venv/bin/uvicorn"), "app.main:app", "--port", "8792", "--log-level", "warning"],
                             cwd=CJ_DIR, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    client = CodeJudgeClient("http://localhost:8792")
+    client = ScorethecodeClient("http://localhost:8792")
     for _ in range(50):
         if client.health():
             break
         time.sleep(0.2)
     else:
         proc.kill()
-        pytest.fail("CodeJudge did not become healthy")
+        pytest.fail("Scorethecode did not become healthy")
     yield client
     proc.terminate()
     proc.wait(timeout=10)
@@ -55,7 +55,7 @@ def real_judge(tmp_path_factory):
 @pytest.fixture(scope="session")
 def dataset(tmp_path_factory):
     """The generated dataset + its planted-problem counts (ground truth for the report)."""
-    from originflow import make_dataset
+    from streamline import make_dataset
     d = tmp_path_factory.mktemp("data")
     make_dataset.main(out=str(d))
     import json

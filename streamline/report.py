@@ -2,7 +2,7 @@
 
 
 def render(rows, summary):
-    lines = ["# OriginFlow-lite report", "", "| Stage | In | Out | Change | Note |", "|---|---:|---:|---:|---|"]
+    lines = ["# Streamline report", "", "| Stage | In | Out | Change | Note |", "|---|---:|---:|---:|---|"]
     for row in rows:
         change = row["out"] - row["in"]
         lines.append("| " + row["stage"] + " | " + str(row["in"]) + " | " + str(row["out"]) + " | " +
