@@ -1,20 +1,355 @@
 # Streamline
 
-A **provenance and data-quality pipeline** for a code dataset (instruction + Python solution), plus a small **model benchmark** on a held-out task set.
-Every record carries lineage metadata and passes license, validation, privacy, sandboxed-code and contamination checks. The approved records are written as
-a **versioned, reproducible dataset** with a manifest. Failing records go through a human review loop whose decisions (with a `reviewer_id`) produce v2.
-A benchmark step then measures models (Pass@1 / Pass@k) with the same sandbox.
+**A data-quality, provenance and evaluation pipeline for code datasets.**
 
-It depends on the companion repo **Scorethecode** (a sandboxed code-execution API) to run code safely.
+You give it a pile of coding examples (a task description plus a Python solution and tests). It tells you which examples you may legally use, removes duplicates, hides
+private information, runs the code to see whether it really works, keeps a human in the loop for the doubtful ones, and writes the result as a **numbered, reproducible
+dataset** where every example carries its own history. It can then **measure AI models** on a held-out set of tasks and report how often they get them right.
 
-> **Status:** a learning / portfolio project run on **synthetic data**. The detectors were written by the same person who planted the problems, so matching
-> counts show the stages are consistent, not that they generalise to messy real data (see [Limitations](#limitations-honest)).
+It relies on the companion project **[Scorethecode](https://github.com/haaaarssssh/Scorethecode)**, a sandboxed code-execution API, to run code safely.
 
-## Contents
-[Pipeline](#pipeline) · [Quick start](#quick-start) · [CLI](#cli) · [Input format](#input-format) · [Outputs](#outputs) · [Demo output](#demo-output-real-run) ·
-[Benchmark](#benchmark-real-run) · [Tests](#tests) · [Design choices](#design-choices) · [Limitations](#limitations-honest) · [Project layout](#project-layout)
+> **Status:** a learning / portfolio project run on **synthetic data**. The detectors were written by the same person who planted the problems, so matching counts show the
+> stages are consistent, not that they generalise to messy real data. See [Limitations](#limitations-honest).
 
-## Pipeline
+## Table of contents
+1. [What it does and why it exists](#what-it-does-and-why-it-exists)
+2. [Key concepts](#key-concepts)
+3. [Prerequisites](#prerequisites)
+4. [Installation](#installation)
+5. [Quick tour: run the whole demo](#quick-tour-run-the-whole-demo)
+6. [Step-by-step tutorial](#step-by-step-tutorial)
+7. [Understanding the outputs](#understanding-the-outputs)
+8. [The human review loop](#the-human-review-loop)
+9. [Using your own data](#using-your-own-data)
+10. [The benchmark](#the-benchmark)
+11. [CLI reference](#cli-reference)
+12. [Configuration](#configuration)
+13. [How it works inside](#how-it-works-inside)
+14. [Troubleshooting](#troubleshooting)
+15. [FAQ](#faq)
+16. [Demo output (real run)](#demo-output-real-run) · [Benchmark (real run)](#benchmark-real-run) · [Tests](#tests) · [Design choices](#design-choices) · [Limitations](#limitations-honest) · [Project layout](#project-layout)
+
+---
+
+## What it does and why it exists
+
+Companies that train or evaluate AI models on code need training data that is **licensed, clean, safe and traceable**. Bad data hurts in specific ways:
+
+| Risk | What Streamline does about it |
+|---|---|
+| You are not allowed to train on an example | **license gate** blocks missing/unknown licenses and examples without training permission |
+| Duplicates and near-duplicates bias the model | **exact** (hash) and **near** (text similarity) de-duplication |
+| Emails, phone numbers and API keys leak into the model | **regex redaction** replaces them with placeholders and logs the change |
+| Some solutions simply do not work | every solution is **run against its own tests** in the sandbox; failures go to a human |
+| Training on the exam paper inflates your benchmark | **contamination check** compares training data with the held-out evaluation tasks |
+| "Where did this example come from? What was done to it?" | every record carries **provenance** and a **hash-chained history** |
+| "Can we reproduce dataset v1?" | output is **deterministic**: same inputs give byte-identical files and manifest |
+| "Is the model any good?" | the **benchmark** runs models on held-out tasks and reports Pass@1 / Pass@k |
+
+**What it is not:** it is not a training framework, it does not fix or generate data (apart from the demo generator), and it has only been run on synthetic data of a few hundred records.
+
+## Key concepts
+
+| Term | Plain meaning |
+|---|---|
+| **Record** | one example: `instruction`, `solution`, `function_name`, `tests`, plus provenance fields |
+| **Provenance** | where a record came from and what is known about it: `source`, `owner`, `license_id`, `permitted_usage` |
+| **Lineage / `transformation_history`** | the ordered list of everything done to a record (ingest, redaction, human correction, review) |
+| **`content_hash`** | a sha256 fingerprint of the instruction and solution. If the content changes, the hash changes |
+| **Hash chain** | each history step stores the hash `before` and `after`, so the sequence shows exactly what changed the content |
+| **License gate** | a record is allowed only with a known license **and** `training` in `permitted_usage` |
+| **Exact duplicate** | identical `content_hash` |
+| **Near duplicate** | very similar text: lowercase word-sets with Jaccard similarity of at least 0.9 (`common words / all words`) |
+| **PII** | personal or secret data: emails, phone numbers, API keys, tokens |
+| **Contamination** | training records that overlap the held-out evaluation tasks |
+| **Held-out set / eval set** | tasks kept away from training, used only to measure models |
+| **Flagged** | a record whose code failed; it waits for a human instead of being deleted |
+| **Human-in-the-loop** | a reviewer approves, rejects or corrects flagged records; every decision is tied to a `reviewer_id` |
+| **Manifest** | a JSON file next to each dataset version with counts, hashes, filters applied and input hashes |
+| **Pass@1 / Pass@k** | chance that a model's first answer is right / that at least one of k answers is right |
+| **Mock model** | a fake, deterministic "model" used to test the benchmark code without a network |
+
+## Prerequisites
+
+| Requirement | Notes |
+|---|---|
+| **Python** | developed and tested with Python 3.14; should work on 3.11+ but only 3.14 has been tested |
+| **Docker** | installed **and running** (used by Scorethecode). Tested with Docker 29.8 on Linux |
+| **Scorethecode** | the companion repo, running at `http://localhost:8000` |
+| **git** | to clone |
+| **Ollama** | optional, only to benchmark a local model (<https://ollama.com>) |
+| **A Groq API key** | optional, only to benchmark a hosted model (<https://console.groq.com>) |
+
+```bash
+python3 --version
+docker info          # must print server information, not an error
+```
+
+## Installation
+
+**Step 1: start Scorethecode** (separate repo, keep this terminal open):
+```bash
+git clone https://github.com/haaaarssssh/Scorethecode.git
+cd Scorethecode
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+docker build -f sandbox/Dockerfile -t scorethecode-sandbox .
+.venv/bin/uvicorn app.main:app --port 8000
+```
+Check it from another terminal: `curl http://localhost:8000/health` should print `{"api":"ok","docker":"ok"}`.
+(If `docker info` fails on your machine but another Docker context works, `export DOCKER_CONTEXT=default` first.)
+
+**Step 2: install Streamline** (second terminal):
+```bash
+git clone https://github.com/haaaarssssh/Streamline.git
+cd Streamline
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt     # includes pandas and litellm; the first install takes a few minutes
+```
+
+Use the repository root as your working directory for every command below. Always call Python through `.venv/bin/python`, so the installed packages are found.
+
+If Scorethecode runs somewhere else, set `export SCORETHECODE_URL=http://host:port` or pass `--judge-url` to a command. Every command exits with a clear message if Scorethecode's `/health` is not OK.
+
+## Quick tour: run the whole demo
+
+```bash
+./demo.sh
+```
+This takes about 4 to 5 minutes and does everything in order: generate a synthetic dataset, run the pipeline (v1), let a script play the human reviewer, import the decisions (v2),
+and run the benchmark with two mock models. It deletes and recreates the `out/` folder each time. Most of the time goes into the code-validation stage: records are graded one by one at about 0.65 s each.
+
+Afterwards open `out/report.md` for the counts at every stage and the benchmark table.
+
+## Step-by-step tutorial
+
+Run these from the repository root. The numbers shown are from a real run.
+
+**1. Generate sample data.**
+```bash
+.venv/bin/python -m streamline.make_dataset
+```
+Creates `data/raw.jsonl` (288 records), `data/eval.jsonl` (40 held-out tasks with tests), `data/ground_truth.json` and `data/planted.json`. The generator **plants a known number of problems** so you can
+check the pipeline against the truth:
+
+The generator planted these problems: `{"missing_license":12,"invalid_license":10,"usage_not_permitted":10,"schema_invalid":5,"records_with_pii":15,"failing_code":12,"exact_duplicates":8,"near_duplicates":10,"contaminated":15,"total_raw_rows":288,"eval_tasks":40}`
+
+**2. Run the pipeline.**
+```bash
+.venv/bin/python -m streamline.pipeline run --raw data/raw.jsonl --eval data/eval.jsonl --out out --version v1
+```
+Takes about 2.5 minutes. It prints the stage report and ends with `12 records exported to out/review/review_queue.csv`. v1 contains 206 approved records.
+
+**3. Look at what needs a human.**
+```bash
+head -3 out/review/review_queue.csv
+```
+Twelve records have code that fails its own tests. See [The human review loop](#the-human-review-loop).
+
+**4. Let the demo reviewer decide, then import the decisions.**
+```bash
+.venv/bin/python -m streamline.simulate_reviewer out/review/review_queue.csv data/ground_truth.json out/review/reviewed.csv
+.venv/bin/python -m streamline.pipeline review-import --out out --csv out/review/reviewed.csv --version v2
+```
+`simulate_reviewer` is a demo-only stand-in for a person. Result: 8 corrected and re-verified in the sandbox, 2 approved as they were, 2 rejected, so **v2 has 216 records**.
+
+**5. Run the benchmark** (mock models, fast, no network):
+```bash
+.venv/bin/python -m streamline.pipeline benchmark --eval data/eval.jsonl --out out \
+    --models mock:strong,mock:weak --tasks 30,31,32,33,34,35,36,37,38,39 --attempts 3 --k 3
+```
+
+**6. Read the results** in `out/report.md`, `out/datasets/v1/`, `out/datasets/v2/` and `out/benchmark/`. The next section explains each.
+
+## Understanding the outputs
+
+### Folder overview
+| Path | Content |
+|---|---|
+| `out/report.md` | counts at every stage, a summary, and the benchmark table |
+| `out/datasets/v1/`, `out/datasets/v2/` | `data.jsonl` (the approved records) and `manifest.json` |
+| `out/review/review_queue.csv` | records waiting for a human; `reviewed.csv` is the filled-in copy |
+| `out/benchmark/results.csv` | one row per model attempt (including the model's code) |
+| `out/benchmark/summary.csv` | one row per model: Pass@1, Pass@k, error counts, tokens, latency |
+| `out/work/` | complete records with history, used by `review-import` to continue where `run` stopped |
+
+### Reading the stage report
+Each row shows how many records were still approvable **before** (In) and **after** (Out) a stage.
+Records are never silently deleted: each gets a status and a reason, so every number in the report can be recomputed from the data.
+
+| Status | Meaning |
+|---|---|
+| `pending` | still going through the stages |
+| `blocked` | stopped by license or contamination |
+| `rejected` | schema error, duplicate, or rejected by a reviewer |
+| `flagged` | code failed; waiting for a human |
+| `approved` | passed every check (or was approved or corrected by a reviewer) |
+
+### Anatomy of one record
+A real record from v2 (hashes shortened, tests shortened to one). This one had a bug (`min` instead of `max`), was flagged, corrected by `reviewer_01`, and re-verified:
+
+```json
+{
+ "record_id": "rec_00019_c633d400",
+ "instruction": "Write clamp_16(x) that limits x to the range 0..16.",
+ "solution": "def clamp_16(x):\n    return max(0, min(x, 16))\n",
+ "function_name": "clamp_16",
+ "tests": [{"input": [-5], "expected": 0}],
+ "source": "github-permissive",
+ "owner": "team-a",
+ "license_id": "CC-BY-4.0",
+ "permitted_usage": ["training", "evaluation"],
+ "content_hash": "44760817d332...",
+ "approval_status": "approved",
+ "reviewer_id": "reviewer_01",
+ "dataset_version": "v2",
+ "quality_metrics": {"code_status": "completed", "code_reward": 1.0, "tests_passed": "4/4",
+                     "nearest_similarity": 0.688, "pii_findings": 0},
+ "transformation_history": [
+  {"step": "ingest", "after": "c633d400deaa..."},
+  {"step": "human_correction", "before": "c633d400deaa...", "after": "44760817d332...", "reviewer_id": "reviewer_01"},
+  {"step": "human_review", "decision": "correct", "reviewer_id": "reviewer_01"}
+ ]
+}
+```
+- `record_id` = row number + first 8 characters of the original hash (the row number keeps ids unique even for exact duplicates).
+- `quality_metrics` holds what the checks measured: code result, how similar the nearest kept record was, and how many PII findings were redacted.
+- `transformation_history` is the **lineage**: the content hash changed from `c633d400…` to `44760817…` exactly at the human correction, so you can see who changed what.
+
+A record whose text contained a secret shows a `redact_pii` step, for example `{"aws_key": 1}` in its findings, and a new hash.
+
+### The manifest
+`out/datasets/<version>/manifest.json` contains: `dataset_version`, `record_count`, `data_sha256` (hash of the whole data file), `content_hashes_sha256` (digest of every record's hash),
+`filters_applied` (each stage with the number removed or flagged), and `inputs` (hashes of the raw and eval files). Nothing in it depends on time or machine, so **the same inputs always produce the same manifest**,
+and changing any input changes the hashes.
+
+### Benchmark files
+`results.csv` columns: `model, task, attempt, label, reward, code, prompt_tokens, completion_tokens, latency_s`.
+`label` is `pass`, `syntax`, `runtime` or `wrong_answer`; `task` is the task number in `data/eval.jsonl`; `code` is what the model wrote (handy for seeing why an attempt failed).
+
+## The human review loop
+
+Flagged records are exported to `out/review/review_queue.csv` with these columns:
+`record_id, instruction, solution, flag_reason, decision, corrected_solution, reviewer_id`. A real row before review:
+
+```
+record_id:     rec_00019_c633d400
+instruction:   Write clamp_16(x) that limits x to the range 0..16.
+solution:      def clamp_16(x):\n    return min(0, min(x, 16))
+flag_reason:   code_failed: status=completed passed 1/4
+decision:      (empty)     corrected_solution: (empty)     reviewer_id: (empty)
+```
+
+**To review, fill in three columns per row:**
+
+| `decision` | What to also fill | What happens at import |
+|---|---|---|
+| `approve` | `reviewer_id` | record is approved as it is (for example "the test is wrong, the code is fine") |
+| `reject` | `reviewer_id` | record is rejected and stays out of the dataset |
+| `correct` | `reviewer_id` and `corrected_solution` (the full fixed function) | the fix is applied, re-scanned for secrets, **re-run in the sandbox**, and approved only if it now passes all tests |
+
+Save the file (any name) and run:
+```bash
+.venv/bin/python -m streamline.pipeline review-import --out out --csv out/review/reviewed.csv --version v2
+```
+The importer prints the report with a "human review" row, for example `approved=2, corrected_and_approved=8, rejected=2`. Rows are **skipped, and counted, never guessed** if:
+
+| Counter | Reason |
+|---|---|
+| `skipped_missing_reviewer` | `reviewer_id` is empty (no accountability, no decision) |
+| `skipped_no_decision` | `decision` is empty or not one of approve/reject/correct (case does not matter) |
+| `skipped_no_correction` | `decision` is `correct` but `corrected_solution` is empty |
+| `skipped_not_flagged` | the id is unknown or the record is not waiting for review |
+| `correction_failed` | the fix still fails its tests; the record stays flagged |
+
+v2 is written as a **new version**; v1 is never modified.
+
+## Using your own data
+
+1. **Prepare `raw.jsonl`**: one JSON object per line.
+
+| Field | Meaning |
+|---|---|
+| `instruction`, `solution` | the task text and the Python solution (required, non-empty) |
+| `function_name` | the function to call, letters/digits/underscore (required) |
+| `tests` | list of `{"input": [arguments...], "expected": value}` (required, at least one) |
+| `source`, `owner` | where it came from and who owns it (required) |
+| `license_id` | e.g. `"MIT"`. May be missing; the license gate then blocks the record |
+| `permitted_usage` | list such as `["training", "evaluation"]`. Must contain `"training"` |
+
+Allowed licenses: `MIT`, `Apache-2.0`, `BSD-3-Clause`, `CC0-1.0`, `CC-BY-4.0`. Edit `ALLOWED_LICENSES` in `streamline/license_gate.py` to change the list.
+Lines that are not valid JSON objects are counted as "unparseable" and skipped; they do not stop the run.
+
+2. **Prepare `eval.jsonl`** (your held-out tasks): each row needs `instruction`, `function_name` and `tests` (used by the benchmark) and `solution` (the reference answer, used only for the contamination check; models never see it).
+
+3. **Run:**
+```bash
+.venv/bin/python -m streamline.pipeline run --raw my_raw.jsonl --eval my_eval.jsonl --out my_out --version v1
+```
+Output goes to `my_out/`. Running into an existing `--out` folder overwrites the files that stage produces, so use a new folder (or delete the old one) for a clean run.
+
+Tests must be solvable in a few seconds (each submission gets a 5-second budget) and use JSON-friendly inputs and outputs. See the Scorethecode README for exactly how tests are compared.
+
+## The benchmark
+
+**What it measures.** How often a model writes a correct function for tasks it has not seen. Each model gets only the task text and the instruction to reply with one Python code block. The reply is graded in Scorethecode against the task's tests.
+
+**Labels per attempt:** `pass`, `syntax` (does not compile), `runtime` (crashed, timed out, missing function), `wrong_answer` (ran but gave wrong results).
+
+**Pass@1 and Pass@k, with an example.** Suppose a model makes n = 5 attempts at a task and c = 2 are correct.
+- Pass@1 = c / n = **0.4** (one random attempt is right 40% of the time).
+- Pass@3 = 1 - C(n-c, k) / C(n, k) = 1 - C(3,3)/C(5,3) = 1 - 1/10 = **0.9** (a set of 3 attempts contains a correct one 90% of the time).
+The table averages these over tasks. It is the standard unbiased estimator; it needs `k <= attempts`.
+
+**Models you can use**
+- `mock:strong`, `mock:weak`: deterministic fakes (about 80% and 40% correct) that let you test the harness offline. **Their numbers say nothing about any real model.**
+- Any [LiteLLM](https://docs.litellm.ai) model name.
+
+**Local model with Ollama** (no key, runs on your machine, slower on CPU):
+```bash
+ollama pull qwen2.5-coder:7b      # once
+ollama serve                      # keep running
+.venv/bin/python -m streamline.pipeline benchmark --eval data/eval.jsonl --out out \
+    --models ollama_chat/qwen2.5-coder:7b --tasks 30,31,32,33,34 --attempts 3 --k 3
+```
+
+**Hosted model with Groq** (needs an API key):
+```bash
+cp .env.example .env              # then edit .env and put your key after GROQ_API_KEY=
+.venv/bin/python -m streamline.pipeline benchmark --eval data/eval.jsonl --out out \
+    --models groq/openai/gpt-oss-120b --tasks 30,31,32,33,34,35,36,37,38,39 --attempts 3 --k 3
+```
+In this setup the key in `.env` is picked up automatically when you run with the repo's `.venv` (importing LiteLLM sets `GROQ_API_KEY` from it; observed, not configured by this project),
+and `demo.sh` also loads it. If your key lives elsewhere, simply `export GROQ_API_KEY=...` in your shell. `.env` is git-ignored; never commit a real key. If the provider answers "rate limit" (HTTP 429), the client waits 10 seconds and retries up to 8 times before giving up. A low-limit account (10 requests/minute was seen) therefore slows a run
+down, and the latency column then includes those waits.
+
+**Using the demo script with a real model:** `LLM_MODEL=ollama_chat/qwen2.5-coder:7b ./demo.sh` or `LLM_MODEL=groq/openai/gpt-oss-120b ./demo.sh` adds that model to the benchmark table next to the two mocks.
+
+Each run of `benchmark` writes `out/benchmark/results.csv` and `summary.csv` and **replaces** the "Benchmark" section of `out/report.md`; it holds only the models of the latest run.
+
+## CLI reference
+
+All commands: `.venv/bin/python -m streamline.pipeline <command> [options]`. Also available: `python -m streamline.make_dataset` and `python -m streamline.simulate_reviewer <queue.csv> <ground_truth.json> <out.csv>` (demo only).
+
+| Command | Options |
+|---|---|
+| `run` | `--raw FILE` (required), `--eval FILE` (required), `--out DIR` (default `out`), `--version NAME` (default `v1`), `--judge-url URL` |
+| `review-import` | `--csv FILE` (required), `--out DIR` (default `out`, must contain the earlier `run`), `--version NAME` (default `v2`), `--judge-url URL` |
+| `benchmark` | `--eval FILE` (required), `--models a,b,c` (default `mock:strong,mock:weak`), `--attempts N` (default 5), `--k K` (default 3), `--tasks 30,31,...` (default all 40), `--out DIR`, `--judge-url URL` |
+
+## Configuration
+
+| Setting | Where |
+|---|---|
+| Scorethecode address | env `SCORETHECODE_URL` (default `http://localhost:8000`) or `--judge-url` |
+| Provider keys, e.g. `GROQ_API_KEY` | environment variables, or `.env` (loaded by `demo.sh`, and picked up by LiteLLM when run from this repo's venv) |
+| Allowed licenses | `ALLOWED_LICENSES` in `streamline/license_gate.py` |
+| Near-duplicate threshold (0.9) | `near_duplicates(..., threshold=0.9)` in `streamline/validate.py` |
+| Contamination threshold (0.85) | `find(..., threshold=0.85)` in `streamline/contamination.py` |
+| PII patterns | `PATTERNS` in `streamline/privacy.py` (emails, phones, `sk-` keys, AWS keys, GitHub tokens, bearer tokens, `api_key = "..."` style assignments) |
+| Rate-limit retry (8 tries, 10 s) | `LiteLLMModel.MAX_TRIES` and `WAIT_SECONDS` in `streamline/benchmark.py` |
+
+## How it works inside
 
 ```
 raw.jsonl -> ingest + provenance -> license gate -> schema -> exact dedupe -> near dedupe -> PII redaction
@@ -24,89 +359,54 @@ review_queue.csv --(human fills decision, reviewer_id)--> review-import --> data
 eval.jsonl (40 tasks) --> benchmark: model -> code -> Scorethecode -> label -> Pass@k table (CSV + report.md)
 ```
 
-| Stage | What it does |
+Each stage only sees records that survived the previous one, which is why stage order affects counts (a duplicate of a license-blocked record is counted under license, not dedupe).
+
+| Stage | File | Notes |
+|---|---|---|
+| Provenance | `streamline/provenance.py` | attaches the fields; recomputes the hash and appends to the history on every transformation |
+| License gate | `streamline/license_gate.py` | allow-list plus `training` in `permitted_usage` |
+| Schema | `streamline/validate.py`, `models.py` | Pydantic check |
+| Dedupe | `streamline/validate.py`, `textsim.py` | first occurrence wins; near-dup is pairwise Jaccard, O(n^2), fine for hundreds of records |
+| Privacy | `streamline/privacy.py` | regex replace with placeholders like `[REDACTED_EMAIL]`; logs findings in the history |
+| Code validation | `streamline/code_check.py`, `judge.py` | one HTTP call to Scorethecode per record; failures flagged, not dropped |
+| Contamination | `streamline/contamination.py` | exact (normalised instruction hash) or Jaccard >= 0.85 on instruction + solution; runs **before** v1 is written |
+| Review | `streamline/review.py` | CSV export and import (see above) |
+| Versioning | `streamline/versioning.py` | sorted, no timestamps, so output is reproducible |
+| Benchmark | `streamline/benchmark.py` | prompt, code extraction, models, grading labels, Pass@k, summary table |
+| Orchestration | `streamline/pipeline.py`, `report.py` | CLI and `report.md` |
+| Demo data | `streamline/make_dataset.py`, `simulate_reviewer.py` | planted problems; fake reviewer |
+
+## Troubleshooting
+
+| Symptom | Likely cause and fix |
 |---|---|
-| Provenance | every record gets `record_id`, `source`, `owner`, `license_id`, `permitted_usage`, `content_hash` (sha256), `transformation_history`, `reviewer_id`, `approval_status`, `dataset_version`, `quality_metrics` |
-| License gate | blocks records with a missing or unknown license, or without `training` in `permitted_usage` |
-| Schema validation | Pydantic check of required fields and types |
-| Exact dedupe | equal `content_hash`; first occurrence wins |
-| Near dedupe | lowercase alphanumeric token sets, Jaccard similarity >= 0.9 |
-| PII / secrets | regex detect + redact emails, phone numbers, API keys and tokens |
-| Code validation | each solution runs against its own tests in Scorethecode; failures are **flagged for review, not dropped** |
-| Contamination | overlap with the held-out eval set: normalised-instruction hash or Jaccard >= 0.85 |
-| Human review | CSV export; importer applies approve / reject / correct, requires a `reviewer_id`, re-checks corrections in the sandbox |
-| Versioning | deterministic `datasets/<version>/` folder with a manifest |
-| Benchmark | models solve held-out tasks, graded in Scorethecode; Pass@1, Pass@k, error breakdown, tokens, latency |
+| `Scorethecode not healthy at http://localhost:8000` | the service is not running or Docker is down. Start it (Installation, step 1) and check `curl localhost:8000/health` |
+| `ModuleNotFoundError: No module named 'pandas'` or `'streamline'` | you used the system Python. Use `.venv/bin/python` and run from the repository root |
+| Pipeline takes minutes | normal: records are graded one at a time (about 0.65 s each) |
+| `skipped_missing_reviewer` / `skipped_no_decision` after import | fill `reviewer_id` and `decision` for every row you want applied |
+| `FileNotFoundError ... out/work/records.jsonl` on `review-import` | run `run` first, with the same `--out` |
+| `AuthenticationError: GroqException - Invalid API Key` | the key is missing or wrong. Check `.env` (or `export GROQ_API_KEY=...`) |
+| `RateLimitError` after many retries | your provider limit is too low for the run; use fewer tasks or attempts, or another model |
+| `APIConnectionError: Ollama_chatException - [Errno 111] Connection refused` | Ollama is not running: start it with `ollama serve` (and `ollama pull <model>` once) |
+| Results differ between two benchmark runs | expected for real models (sampling at temperature 0.7). Mock models are deterministic |
+| Tests fail to start the integration test | it needs a Scorethecode checkout at `../scorethecode` (or `SCORETHECODE_DIR=/path`) with its venv and image built |
+| Old results in `out/` confuse you | delete `out/` (`demo.sh` does it automatically) |
 
-## Quick start
+## FAQ
 
-Requirements: Python 3.11+, Docker, and the **Scorethecode** repo running (Streamline calls it over HTTP at `http://localhost:8000`).
+**Does it change my original data?** No. It reads `raw.jsonl` and writes new files under `--out`.
 
-```bash
-# 1. Scorethecode (separate repo), in one terminal
-git clone https://github.com/haaaarssssh/Scorethecode.git scorethecode && cd scorethecode
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-docker build -f sandbox/Dockerfile -t scorethecode-sandbox .
-.venv/bin/uvicorn app.main:app --port 8000
+**Why are failing records flagged instead of deleted?** Many are one small bug away from being useful, and a human can fix them. Corrections are re-verified in the sandbox before approval.
 
-# 2. Streamline, in another terminal
-git clone https://github.com/haaaarssssh/Streamline.git streamline && cd streamline
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-./demo.sh        # about 5 minutes: generate data, run v1, simulated review, v2, benchmark with mock models
-```
+**Why does contamination run before v1 is written?** Otherwise v1 would contain records that overlap the evaluation set. The spec order puts it later; I moved it on purpose.
 
-If your Docker needs it: `export DOCKER_CONTEXT=default`. To use a Scorethecode on another address, set `SCORETHECODE_URL` or pass `--judge-url`.
-The pipeline exits with an error if Scorethecode's `/health` is not OK.
+**Is the output really reproducible?** The dataset files and manifest, yes (a test runs the pipeline twice and compares). Benchmark results with real models are not, because of sampling.
 
-Record grading is sequential (about 0.65 s per record), so the pipeline stage takes roughly 2.5 minutes.
+**Can I plug in a different model?** Yes: any LiteLLM model name (`--models provider/model`) with the provider's key in the environment.
 
-## CLI
+**Why is the demo benchmark only 10 tasks?** To keep it quick. The 10 hard tasks (30 to 39) are the ones that can separate models; the other 30 are easy. Use `--tasks` to choose, or omit it for all 40.
 
-```bash
-python -m streamline.make_dataset                       # data/raw.jsonl, eval.jsonl, ground_truth.json, planted.json
-
-python -m streamline.pipeline run --raw data/raw.jsonl --eval data/eval.jsonl --out out --version v1
-
-python -m streamline.simulate_reviewer out/review/review_queue.csv data/ground_truth.json out/review/reviewed.csv   # demo only
-python -m streamline.pipeline review-import --out out --csv out/review/reviewed.csv --version v2
-
-python -m streamline.pipeline benchmark --eval data/eval.jsonl --out out \
-    --models mock:strong,mock:weak --tasks 30,31,32,33,34,35,36,37,38,39 --attempts 3 --k 3
-```
-
-Benchmark options: `--models` is a comma-separated list of `mock:strong`, `mock:weak` or any [LiteLLM](https://docs.litellm.ai) model name;
-`--tasks` selects eval task numbers (default: all 40); `--attempts` is samples per task; `--k` is the k in Pass@k (must be <= attempts).
-
-**Real models** (optional):
-```bash
-LLM_MODEL=ollama_chat/qwen2.5-coder:7b ./demo.sh          # local, no key (needs `ollama serve`)
-cp .env.example .env                                       # put GROQ_API_KEY in .env (git-ignored)
-LLM_MODEL=groq/openai/gpt-oss-120b ./demo.sh
-```
-`.env` is git-ignored; never commit a real key. On a low provider rate limit the client waits 10 s and retries up to 8 times.
-
-## Input format
-
-One JSON object per line in `raw.jsonl`:
-
-| Field | Meaning |
-|---|---|
-| `instruction`, `solution` | the task text and the Python solution |
-| `function_name`, `tests` | function to call and `[{"input": [...], "expected": ...}]` |
-| `source`, `owner` | where it came from and who owns it |
-| `license_id`, `permitted_usage` | e.g. `"MIT"`, `["training", "evaluation"]` (may be missing: the license gate decides) |
-
-Eval tasks (`eval.jsonl`) additionally carry the reference `solution` (used only for the contamination similarity check; the benchmark never shows it to a model).
-
-## Outputs
-
-| Path | Content |
-|---|---|
-| `out/report.md` | counts at every stage, summary, and the benchmark table |
-| `out/datasets/v1/`, `v2/` | `data.jsonl` + `manifest.json` (hashes, counts, filters applied, input hashes) |
-| `out/review/review_queue.csv` | records flagged for a human |
-| `out/benchmark/results.csv`, `summary.csv` | every attempt (label, reward, the model's code, tokens, latency) and the per-model table |
-| `out/work/` | full records with `transformation_history`, used by `review-import` |
+**Can it handle millions of records?** No. Near-duplicate detection is O(n^2), grading is sequential, everything is in memory. Production use would need MinHash/LSH, parallel grading and a database.
 
 ## Demo output (real run)
 
@@ -142,16 +442,6 @@ Final `report.md` (after review import):
 - **reviewer decisions**: {'corrected_and_approved': 8, 'rejected': 2, 'approved': 2}
 - **approved (v2)**: 216
 
-Lineage of one record that a reviewer corrected (hashes shortened):
-
-```
-=== lineage of one corrected record ===
-rec_00019_c633d400 approved reviewer: reviewer_01
-   {'after': 'c633d400de', 'step': 'ingest'}
-   {'after': '44760817d3', 'before': 'c633d400de', 'reviewer_id': 'reviewer_01', 'step': 'human_correction'}
-   {'decision': 'correct', 'reviewer_id': 'reviewer_01', 'step': 'human_review'}
-```
-
 Every count above equals the planted number (license: 12+10+10=32, schema 5, exact duplicates 8, near duplicates 10, PII 15, failing code 12,
 contaminated 15), and `test_report_counts_match_planted_problems` asserts that. v1 has 206 approved records; v2 adds 10 reviewed ones
 (8 corrected and re-verified in the sandbox, 2 approved as-is; 2 rejected).
@@ -178,14 +468,13 @@ labelled `pass` / `syntax` / `runtime` / `wrong_answer`. Run on the 10 hard task
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q tests      # 47 tests, about 26 s
+.venv/bin/python -m pytest -q tests      # 47 tests, about 26 s; needs Scorethecode checked out next to this repo with its image built
 ```
-Most tests use an in-process fake judge for speed; one integration test starts a real Scorethecode (set `SCORETHECODE_DIR` to the Scorethecode checkout if it is not at `../scorethecode`)
-and checks it agrees with the fake on a 30-row slice. Covered: license block, dedupe, PII redaction, contamination, manifest reproducibility, review loop,
-Pass@k values, code extraction, error classification, rate-limit retry.
+Most tests use an in-process fake judge for speed; one integration test starts a real Scorethecode (set `SCORETHECODE_DIR` if it is not at `../scorethecode`) and checks it agrees with the fake on a 30-row slice.
+Covered: license block, dedupe, PII redaction, contamination, manifest reproducibility, the review loop, Pass@k values, code extraction, error classification, rate-limit retry, and that detected counts equal the planted ones.
 
 ## Design choices
-- **Records keep their row all the way through.** Each has `approval_status` (pending / approved / flagged / rejected / blocked) and a `rejection` stage + reason, so every report number comes from the data itself.
+- **Records keep their row all the way through.** Each has `approval_status` and a `rejection` stage and reason, so every report number comes from the data itself.
 - **Lineage:** `content_hash` is recomputed after redaction or human correction, and `transformation_history` stores before/after hashes.
 - **Failing code is flagged, not dropped,** so a human can fix it; **corrections are re-run in the sandbox** before approval and re-scanned for secrets.
 - **Contamination runs before the dataset is written:** otherwise v1 would ship contaminated records.
@@ -214,20 +503,23 @@ Pass@k values, code extraction, error classification, rate-limit retry.
 ## Project layout
 
 ```
-streamline/provenance.py     attach provenance; recompute hash + log lineage on every transformation
-streamline/license_gate.py   license allow-list + training permission
-streamline/validate.py       schema check, exact dedupe, near dedupe
-streamline/privacy.py        regex PII / secrets detection and redaction
-streamline/code_check.py     run each solution's tests through Scorethecode
-streamline/review.py         CSV export of flagged records; decision importer
-streamline/contamination.py  overlap with the held-out eval set
-streamline/versioning.py     deterministic datasets/<version>/ writer + manifest
-streamline/benchmark.py      prompt, code extraction, mock + LiteLLM models, grading labels, Pass@k, summary
-streamline/pipeline.py       orchestration and CLI (run, review-import, benchmark)
-streamline/report.py         report.md rendering
+streamline/provenance.py       attach provenance; recompute hash + log lineage on every transformation
+streamline/license_gate.py     license allow-list + training permission
+streamline/validate.py         schema check, exact dedupe, near dedupe
+streamline/privacy.py          regex PII / secrets detection and redaction
+streamline/code_check.py       run each solution's tests through Scorethecode
+streamline/review.py           CSV export of flagged records; decision importer
+streamline/contamination.py    overlap with the held-out eval set
+streamline/versioning.py       deterministic datasets/<version>/ writer + manifest
+streamline/benchmark.py        prompt, code extraction, mock + LiteLLM models, labels, Pass@k, summary
+streamline/pipeline.py         orchestration and CLI (run, review-import, benchmark)
+streamline/report.py           report.md rendering
 streamline/textsim.py, models.py, judge.py   Jaccard helpers, Pydantic schema, Scorethecode HTTP client
-streamline/make_dataset.py   synthetic dataset with a KNOWN number of planted problems
+streamline/make_dataset.py     synthetic dataset with a KNOWN number of planted problems
 streamline/simulate_reviewer.py  demo-only stand-in for a human reviewer
-data/                        generated sample data;  out/  sample output of a real run
-tests/                       47 tests;  EXPLAIN.md  interview questions and answers
+data/                          generated sample data
+out/                           sample output of a real run
+tests/                         47 tests
+EXPLAIN.md                     interview-style questions and answers
+demo.sh, .env.example          one-command demo; template for provider keys
 ```
