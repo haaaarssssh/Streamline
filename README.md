@@ -44,13 +44,13 @@ Requirements: Python 3.11+, Docker, and the **Scorethecode** repo running (Strea
 
 ```bash
 # 1. Scorethecode (separate repo), in one terminal
-git clone <scorethecode-repo-url> scorethecode && cd scorethecode
+git clone https://github.com/haaaarssssh/Scorethecode.git scorethecode && cd scorethecode
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 docker build -f sandbox/Dockerfile -t scorethecode-sandbox .
 .venv/bin/uvicorn app.main:app --port 8000
 
 # 2. Streamline, in another terminal
-git clone <this-repo-url> streamline && cd streamline
+git clone https://github.com/haaaarssssh/Streamline.git streamline && cd streamline
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ./demo.sh        # about 5 minutes: generate data, run v1, simulated review, v2, benchmark with mock models
 ```
