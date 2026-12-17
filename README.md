@@ -14,20 +14,21 @@ It relies on the companion project **[Scorethecode](https://github.com/haaaarsss
 ## Table of contents
 1. [What it does and why it exists](#what-it-does-and-why-it-exists)
 2. [Key concepts](#key-concepts)
-3. [Prerequisites](#prerequisites)
-4. [Installation](#installation)
-5. [Quick tour: run the whole demo](#quick-tour-run-the-whole-demo)
-6. [Step-by-step tutorial](#step-by-step-tutorial)
-7. [Understanding the outputs](#understanding-the-outputs)
-8. [The human review loop](#the-human-review-loop)
-9. [Using your own data](#using-your-own-data)
-10. [The benchmark](#the-benchmark)
-11. [CLI reference](#cli-reference)
-12. [Configuration](#configuration)
-13. [How it works inside](#how-it-works-inside)
-14. [Troubleshooting](#troubleshooting)
-15. [FAQ](#faq)
-16. [Demo output (real run)](#demo-output-real-run) · [Benchmark (real run)](#benchmark-real-run) · [Tests](#tests) · [Design choices](#design-choices) · [Limitations](#limitations-honest) · [Project layout](#project-layout)
+3. [Architecture and workflows](#architecture-and-workflows)
+4. [Prerequisites](#prerequisites)
+5. [Installation](#installation)
+6. [Quick tour: run the whole demo](#quick-tour-run-the-whole-demo)
+7. [Step-by-step tutorial](#step-by-step-tutorial)
+8. [Understanding the outputs](#understanding-the-outputs)
+9. [The human review loop](#the-human-review-loop)
+10. [Using your own data](#using-your-own-data)
+11. [The benchmark](#the-benchmark)
+12. [CLI reference](#cli-reference)
+13. [Configuration](#configuration)
+14. [How it works inside](#how-it-works-inside)
+15. [Troubleshooting](#troubleshooting)
+16. [FAQ](#faq)
+17. [Demo output (real run)](#demo-output-real-run) · [Benchmark (real run)](#benchmark-real-run) · [Tests](#tests) · [Design choices](#design-choices) · [Limitations](#limitations-honest) · [Project layout](#project-layout)
 
 ---
 
@@ -68,6 +69,131 @@ Companies that train or evaluate AI models on code need training data that is **
 | **Manifest** | a JSON file next to each dataset version with counts, hashes, filters applied and input hashes |
 | **Pass@1 / Pass@k** | chance that a model's first answer is right / that at least one of k answers is right |
 | **Mock model** | a fake, deterministic "model" used to test the benchmark code without a network |
+
+## Architecture and workflows
+
+These diagrams use Mermaid, which GitHub renders automatically. They show the system, what happens to every record, the human review loop, how lineage is chained, and the benchmark.
+
+### System architecture
+
+Streamline is a command-line program. It reads and writes files and calls Scorethecode over HTTP whenever code has to be run.
+
+```mermaid
+flowchart LR
+    subgraph In["Inputs"]
+        RAW["raw.jsonl<br/>records to clean"]
+        EV["eval.jsonl<br/>held-out tasks"]
+        CSVIN["reviewed.csv<br/>human decisions"]
+    end
+    subgraph SL["Streamline (CLI)"]
+        PIPE["pipeline.py<br/>run / review-import / benchmark"]
+        STAGES["stages: provenance, license gate,<br/>validate, privacy, contamination"]
+        BENCH["benchmark.py<br/>models, labels, Pass@k"]
+        VER["versioning.py<br/>datasets + manifest"]
+    end
+    SC["Scorethecode<br/>sandboxed code runner<br/>(separate repo)"]
+    LLM["Models via LiteLLM<br/>Ollama / Groq / mock"]
+    subgraph Out["Outputs in out/"]
+        DS["datasets/v1, v2<br/>data.jsonl + manifest.json"]
+        REP["report.md"]
+        RQ["review_queue.csv"]
+        BR["benchmark/*.csv"]
+    end
+    RAW --> PIPE
+    EV --> PIPE
+    CSVIN --> PIPE
+    PIPE --> STAGES
+    PIPE --> BENCH
+    STAGES -- "validate each solution" --> SC
+    BENCH -- "grade each answer" --> SC
+    BENCH -- "ask for code" --> LLM
+    STAGES --> VER
+    VER --> DS
+    PIPE --> REP
+    PIPE --> RQ
+    BENCH --> BR
+```
+
+### Pipeline workflow: what happens to every record
+
+Each stage only sees records that survived the previous one. Nothing is silently deleted: every record ends with a status and a reason.
+
+```mermaid
+flowchart TD
+    A["raw.jsonl<br/>288 records"] --> B["Ingest + provenance<br/>record_id, content_hash, history"]
+    B --> C{"License gate<br/>known license AND<br/>training permitted?"}
+    C -- no --> X1["blocked: license"]
+    C -- yes --> D{"Schema valid?<br/>Pydantic"}
+    D -- no --> X2["rejected: schema"]
+    D -- yes --> E{"Exact duplicate?<br/>same sha256"}
+    E -- yes --> X3["rejected: exact_duplicate"]
+    E -- no --> F{"Near duplicate?<br/>Jaccard >= 0.9"}
+    F -- yes --> X4["rejected: near_duplicate"]
+    F -- no --> G["PII / secrets redaction<br/>hash recomputed, step logged"]
+    G --> H{"Solution passes its<br/>own tests?<br/>Scorethecode"}
+    H -- no --> X5["flagged: code_failed<br/>waits for a human"]
+    H -- yes --> I{"Overlaps the<br/>eval set?"}
+    X5 --> I
+    I -- yes --> X6["blocked: contamination"]
+    I -- no --> J["approved (passing records)"]
+    J --> K["datasets/v1<br/>data.jsonl + manifest.json"]
+    X5 --> Q["review_queue.csv"]
+```
+
+### Human review loop
+
+Flagged records go to a person. Every decision needs a reviewer_id, and a correction must pass the sandbox before it is approved.
+
+```mermaid
+flowchart TD
+    Q["review_queue.csv<br/>flagged records"] --> H["Human fills<br/>decision + reviewer_id"]
+    H --> I["review-import"]
+    I --> R{"reviewer_id and<br/>valid decision?"}
+    R -- no --> SK["skipped and counted<br/>never guessed"]
+    R -- yes --> D{"decision"}
+    D -- reject --> RJ["rejected"]
+    D -- approve --> AP["approved as it is"]
+    D -- correct --> C["apply corrected_solution<br/>re-scan for secrets"]
+    C --> S{"Passes all tests<br/>in Scorethecode?"}
+    S -- yes --> OK["approved"]
+    S -- no --> FL["stays flagged"]
+    AP --> V2["datasets/v2<br/>(v1 is untouched)"]
+    OK --> V2
+```
+
+### Lineage: how a record's history is chained
+
+Every change recomputes the content hash and appends a step with the hash before and after. A gap in the chain means content changed without being recorded.
+
+```mermaid
+flowchart LR
+    A["ingest<br/>after: c633d400..."] --> B["human_correction<br/>before: c633d400...<br/>after: 44760817...<br/>reviewer_01"]
+    B --> C["human_review<br/>decision: correct<br/>reviewer_01"]
+    C --> D["approved in v2<br/>content_hash 44760817..."]
+```
+
+### Benchmark workflow
+
+One attempt: a model writes code for a held-out task, the sandbox grades it, the result gets one of four labels. Pass@k is computed from many attempts.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant CLI as benchmark command
+    participant M as Model (mock / Ollama / Groq)
+    participant SC as Scorethecode
+    participant T as Results
+    loop each model x task x attempt
+        CLI->>M: prompt = task instruction only
+        M-->>CLI: reply with a code block
+        CLI->>CLI: extract the code
+        CLI->>SC: run code against the task's tests
+        SC-->>CLI: status, reward, per-test results
+        CLI->>CLI: label: pass / syntax / runtime / wrong_answer
+    end
+    CLI->>T: results.csv (every attempt, with the code)
+    CLI->>T: summary.csv + report.md (Pass@1, Pass@k, errors, tokens, latency)
+```
 
 ## Prerequisites
 
