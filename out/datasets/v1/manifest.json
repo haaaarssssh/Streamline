@@ -1,0 +1,52 @@
+{
+  "content_hashes_sha256": "490e5b1472f300291e1f64a43f30fb5696bb1aa99ba50af93b00bcd9890f4c40",
+  "data_sha256": "dfcfa69d3ac5056c4ef943695bd693f211ab3fdbb03041911f522c1123aa32d2",
+  "dataset_version": "v1",
+  "filters_applied": [
+    {
+      "note": "0 unparseable lines",
+      "removed_or_flagged": 0,
+      "stage": "ingest + provenance"
+    },
+    {
+      "note": "missing/invalid licence or no training permission",
+      "removed_or_flagged": 32,
+      "stage": "license gate"
+    },
+    {
+      "note": "",
+      "removed_or_flagged": 5,
+      "stage": "schema validation"
+    },
+    {
+      "note": "sha256 of instruction+solution",
+      "removed_or_flagged": 8,
+      "stage": "exact dedupe"
+    },
+    {
+      "note": "Jaccard >= 0.9 on normalised tokens",
+      "removed_or_flagged": 10,
+      "stage": "near dedupe"
+    },
+    {
+      "note": "15 records redacted, 15 findings",
+      "removed_or_flagged": 0,
+      "stage": "PII / secrets redaction"
+    },
+    {
+      "note": "12 flagged for human review",
+      "removed_or_flagged": 12,
+      "stage": "code validation (CodeJudge)"
+    },
+    {
+      "note": "15 records overlap the eval set (approvable and flagged both checked)",
+      "removed_or_flagged": 15,
+      "stage": "contamination check"
+    }
+  ],
+  "inputs": {
+    "eval_sha256": "3670fd86f3bfa89818d381feb0adad3eae652f72f052c5af4e5180750d62190a",
+    "raw_sha256": "ad42212f091ffa63e598cd1317d873691e13f299ff8152a9fd98435d0a5c0b21"
+  },
+  "record_count": 206
+}

@@ -1,0 +1,12 @@
+{
+ "missing_license": 12,
+ "invalid_license": 10,
+ "usage_not_permitted": 10,
+ "schema_invalid": 5,
+ "records_with_pii": 15,
+ "failing_code": 12,
+ "exact_duplicates": 8,
+ "near_duplicates": 10,
+ "contaminated": 15,
+ "total_raw_rows": 288
+}

@@ -1,0 +1,37 @@
+record_id,instruction,solution,flag_reason,decision,corrected_solution,reviewer_id
+rec_00019_c633d400,Write clamp_16(x) that limits x to the range 0..16.,"def clamp_16(x):
+    return min(0, min(x, 16))
+",code_failed: status=completed passed 1/4,,,
+rec_00080_5757e4e1,Write keep_above_5(nums) returning the numbers greater than 5.,"def keep_above_5(nums):
+    return [n for n in nums if n < 5]
+",code_failed: status=completed passed 1/3,,,
+rec_00104_1cacc76a,Write keep_above_20(nums) returning the numbers greater than 20.,"def keep_above_20(nums):
+    return [n for n in nums if n < 20]
+",code_failed: status=completed passed 1/3,,,
+rec_00142_0bc35107,Write clamp_25(x) that limits x to the range 0..25.,"def clamp_25(x):
+    return min(0, min(x, 25))
+",code_failed: status=completed passed 1/4,,,
+rec_00143_dbecc384,Write keep_above_23(nums) returning the numbers greater than 23.,"def keep_above_23(nums):
+    return [n for n in nums if n < 23]
+",code_failed: status=completed passed 1/3,,,
+rec_00153_1de5b09b,Write pow_15(x) that raises x to the power 15.,"def pow_15(x):
+    return x +* 15
+",code_failed: status=syntax_error passed 0/4,,,
+rec_00200_4625b673,Write add_11(x) that returns x plus 11.,"def add_11(x):
+    return x - 11
+",code_failed: status=completed passed 0/4,,,
+rec_00204_f4dda6df,Write repeat_24(s) that repeats the string s 24 times.,"def repeat_24(s):
+    return s + 24
+",code_failed: status=completed passed 0/3,,,
+rec_00232_67fa5674,Write add_7(x) that returns x plus 7.,"def add_7(x):
+    return x - 7
+",code_failed: status=completed passed 0/4,,,
+rec_00238_a7ff94df,Write is_multiple_of_14(n) that is True when n is divisible by 14.,"def is_multiple_of_14(n):
+    return n // 14 == 0
+",code_failed: status=completed passed 2/4,,,
+rec_00243_a0be6437,Write is_multiple_of_9(n) that is True when n is divisible by 9.,"def is_multiple_of_9(n):
+    return n // 9 == 0
+",code_failed: status=completed passed 2/4,,,
+rec_00268_103c3b00,Write total_plus_21(nums) returning the sum of nums plus 21.,"def total_plus_21(nums):
+    return sum(nums) - 21
+",code_failed: status=completed passed 0/3,,,

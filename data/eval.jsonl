@@ -1,0 +1,30 @@
+{"instruction": "Write keep_above_2(nums) returning the numbers greater than 2.", "solution": "def keep_above_2(nums):\n    return [n for n in nums if n > 2]\n"}
+{"instruction": "Write add_10(x) that returns x plus 10.", "solution": "def add_10(x):\n    return x + 10\n"}
+{"instruction": "Write flip_below_4(x) that returns -x when x is below 4, else x.", "solution": "def flip_below_4(x):\n    return -x if x < 4 else x\n"}
+{"instruction": "Write clamp_8(x) that limits x to the range 0..8.", "solution": "def clamp_8(x):\n    return max(0, min(x, 8))\n"}
+{"instruction": "Write last_2(s) that returns the last 2 characters of s.", "solution": "def last_2(s):\n    return s[-2:]\n"}
+{"instruction": "Write add_16(x) that returns x plus 16.", "solution": "def add_16(x):\n    return x + 16\n"}
+{"instruction": "Write keep_above_24(nums) returning the numbers greater than 24.", "solution": "def keep_above_24(nums):\n    return [n for n in nums if n > 24]\n"}
+{"instruction": "Write pow_13(x) that raises x to the power 13.", "solution": "def pow_13(x):\n    return x ** 13\n"}
+{"instruction": "Write repeat_11(s) that repeats the string s 11 times.", "solution": "def repeat_11(s):\n    return s * 11\n"}
+{"instruction": "Write flip_below_26(x) that returns -x when x is below 26, else x.", "solution": "def flip_below_26(x):\n    return -x if x < 26 else x\n"}
+{"instruction": "WRITE FLIP_BELOW_22(X) THAT RETURNS -X WHEN X IS BELOW 22, ELSE X.", "solution": "def flip_below_22(x):\n    return -x if x < 22 else x\n"}
+{"instruction": "WRITE MUL_4(X) THAT RETURNS X MULTIPLIED BY 4.", "solution": "def mul_4(x):\n    return x * 4\n"}
+{"instruction": "WRITE TOTAL_PLUS_8(NUMS) RETURNING THE SUM OF NUMS PLUS 8.", "solution": "def total_plus_8(nums):\n    return sum(nums) + 8\n"}
+{"instruction": "WRITE ADD_2(X) THAT RETURNS X PLUS 2.", "solution": "def add_2(x):\n    return x + 2\n"}
+{"instruction": "WRITE LAST_19(S) THAT RETURNS THE LAST 19 CHARACTERS OF S.", "solution": "def last_19(s):\n    return s[-19:]\n"}
+{"instruction": "Write add_100(x) that returns x plus 100.", "solution": "def add_100(x):\n    return x + 100\n"}
+{"instruction": "Write add_101(x) that returns x plus 101.", "solution": "def add_101(x):\n    return x + 101\n"}
+{"instruction": "Write add_102(x) that returns x plus 102.", "solution": "def add_102(x):\n    return x + 102\n"}
+{"instruction": "Write add_103(x) that returns x plus 103.", "solution": "def add_103(x):\n    return x + 103\n"}
+{"instruction": "Write add_104(x) that returns x plus 104.", "solution": "def add_104(x):\n    return x + 104\n"}
+{"instruction": "Write add_105(x) that returns x plus 105.", "solution": "def add_105(x):\n    return x + 105\n"}
+{"instruction": "Write add_106(x) that returns x plus 106.", "solution": "def add_106(x):\n    return x + 106\n"}
+{"instruction": "Write add_107(x) that returns x plus 107.", "solution": "def add_107(x):\n    return x + 107\n"}
+{"instruction": "Write add_108(x) that returns x plus 108.", "solution": "def add_108(x):\n    return x + 108\n"}
+{"instruction": "Write add_109(x) that returns x plus 109.", "solution": "def add_109(x):\n    return x + 109\n"}
+{"instruction": "Write add_110(x) that returns x plus 110.", "solution": "def add_110(x):\n    return x + 110\n"}
+{"instruction": "Write add_111(x) that returns x plus 111.", "solution": "def add_111(x):\n    return x + 111\n"}
+{"instruction": "Write add_112(x) that returns x plus 112.", "solution": "def add_112(x):\n    return x + 112\n"}
+{"instruction": "Write add_113(x) that returns x plus 113.", "solution": "def add_113(x):\n    return x + 113\n"}
+{"instruction": "Write add_114(x) that returns x plus 114.", "solution": "def add_114(x):\n    return x + 114\n"}

@@ -1,0 +1,14 @@
+{
+ "Write keep_above_5(nums) returning the numbers greater than 5.": "def keep_above_5(nums):\n    return [n for n in nums if n > 5]\n",
+ "Write is_multiple_of_14(n) that is True when n is divisible by 14.": "def is_multiple_of_14(n):\n    return n % 14 == 0\n",
+ "Write total_plus_21(nums) returning the sum of nums plus 21.": "def total_plus_21(nums):\n    return sum(nums) + 21\n",
+ "Write is_multiple_of_9(n) that is True when n is divisible by 9.": "def is_multiple_of_9(n):\n    return n % 9 == 0\n",
+ "Write pow_15(x) that raises x to the power 15.": "def pow_15(x):\n    return x ** 15\n",
+ "Write add_11(x) that returns x plus 11.": "def add_11(x):\n    return x + 11\n",
+ "Write clamp_25(x) that limits x to the range 0..25.": "def clamp_25(x):\n    return max(0, min(x, 25))\n",
+ "Write repeat_24(s) that repeats the string s 24 times.": "def repeat_24(s):\n    return s * 24\n",
+ "Write keep_above_23(nums) returning the numbers greater than 23.": "def keep_above_23(nums):\n    return [n for n in nums if n > 23]\n",
+ "Write add_7(x) that returns x plus 7.": "def add_7(x):\n    return x + 7\n",
+ "Write keep_above_20(nums) returning the numbers greater than 20.": "def keep_above_20(nums):\n    return [n for n in nums if n > 20]\n",
+ "Write clamp_16(x) that limits x to the range 0..16.": "def clamp_16(x):\n    return max(0, min(x, 16))\n"
+}

@@ -1,0 +1,79 @@
+{
+ "rows": [
+  {
+   "stage": "ingest + provenance",
+   "in": 288,
+   "out": 288,
+   "note": "0 unparseable lines"
+  },
+  {
+   "stage": "license gate",
+   "in": 288,
+   "out": 256,
+   "note": "missing/invalid licence or no training permission"
+  },
+  {
+   "stage": "schema validation",
+   "in": 256,
+   "out": 251,
+   "note": ""
+  },
+  {
+   "stage": "exact dedupe",
+   "in": 251,
+   "out": 243,
+   "note": "sha256 of instruction+solution"
+  },
+  {
+   "stage": "near dedupe",
+   "in": 243,
+   "out": 233,
+   "note": "Jaccard >= 0.9 on normalised tokens"
+  },
+  {
+   "stage": "PII / secrets redaction",
+   "in": 233,
+   "out": 233,
+   "note": "15 records redacted, 15 findings"
+  },
+  {
+   "stage": "code validation (CodeJudge)",
+   "in": 233,
+   "out": 221,
+   "note": "12 flagged for human review"
+  },
+  {
+   "stage": "contamination check",
+   "in": 221,
+   "out": 206,
+   "note": "15 records overlap the eval set (approvable and flagged both checked)"
+  },
+  {
+   "stage": "human review",
+   "in": 206,
+   "out": 216,
+   "note": "approved=2, corrected_and_approved=8, rejected=2"
+  }
+ ],
+ "summary": {
+  "ingested rows": 288,
+  "blocked by license": 32,
+  "schema invalid": 5,
+  "exact duplicates": 8,
+  "near duplicates": 10,
+  "records with PII": 15,
+  "failed code (flagged)": 12,
+  "blocked by contamination": 15,
+  "approved (v1)": 206,
+  "reviewer decisions": {
+   "corrected_and_approved": 8,
+   "rejected": 2,
+   "approved": 2
+  },
+  "approved (v2)": 216
+ },
+ "inputs": {
+  "raw_sha256": "ad42212f091ffa63e598cd1317d873691e13f299ff8152a9fd98435d0a5c0b21",
+  "eval_sha256": "3670fd86f3bfa89818d381feb0adad3eae652f72f052c5af4e5180750d62190a"
+ }
+}
