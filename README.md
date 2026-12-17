@@ -102,7 +102,7 @@ as-is; 2 rejected).
 
 ## Limitations (honest)
 - `data/raw.jsonl` deliberately contains **fake** secrets (AWS's documented example key, a made-up `sk-` string, an example email/phone) so redaction can be tested; secret scanners may flag them. They are not real credentials.
-- Size: ~680 lines of code (about 440 excluding the dataset generator and demo reviewer), over the 500-line target; I preferred readable stages over squeezing.
+- Size: ~680 lines of code (about 530 excluding the dataset generator and demo reviewer), over the 500-line target; I preferred readable stages over squeezing.
 - **The dataset is synthetic and I wrote both the generator and the detectors.** Counts matching the planted numbers shows the stages are consistent, not that they generalise to messy real data.
 - Regex PII detection is heuristic: it misses unusual formats, can false-positive on long digit strings, and only scans instruction and solution (not test values).
 - "Tests pass" is the only correctness signal; passing the dataset's own tests does not prove a solution is right.
